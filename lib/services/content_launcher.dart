@@ -1,14 +1,66 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../api/client.dart';
 import '../models/delight.dart';
+import '../models/reading.dart';
 import '../models/recommendation.dart';
 import '../models/saved_item.dart';
 import '../views/native_bilibili_video_page.dart';
+import '../views/reader_web_view.dart';
 
 class ContentLauncher {
   const ContentLauncher._();
+
+  static bool canRead(Reading? reading) =>
+      reading?.canOpen == true && ReaderWebView.supported;
+
+  static Future<void> openReading(
+    BuildContext context, {
+    required Reading reading,
+    required String sourcePlatform,
+    required String contentId,
+    String contentUrl = '',
+    String fallbackId = '',
+    String title = '',
+    String coverUrl = '',
+    String contentType = 'video',
+    String recommendationReason = '',
+  }) async {
+    if (!canRead(reading)) return;
+    final client = context.read<ApiClient>();
+    final source = normalizeSourcePlatform(
+      sourcePlatform,
+      contentUrl: contentUrl,
+      bvid: fallbackId,
+    );
+    final id = _canonicalId(contentId, fallbackId, source);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ReaderWebView(
+          client: client,
+          reading: reading,
+          originalBvid: source == 'bilibili' ? id : '',
+          onOpenOriginal: (readerContext, start) => open(
+            sourcePlatform: sourcePlatform,
+            contentId: contentId,
+            contentUrl: start == null
+                ? contentUrl
+                : 'https://www.bilibili.com/video/$id?t=${start.inMilliseconds / 1000}',
+            fallbackId: fallbackId,
+            title: title,
+            coverUrl: coverUrl,
+            contentType: contentType,
+            recommendationReason: recommendationReason,
+            context: readerContext,
+            initialPosition: start,
+          ),
+        ),
+      ),
+    );
+  }
 
   static Future<bool> openRecommendation(
     Recommendation item, {
@@ -65,6 +117,7 @@ class ContentLauncher {
     String contentType = 'video',
     String recommendationReason = '',
     BuildContext? context,
+    Duration? initialPosition,
   }) async {
     final source = normalizeSourcePlatform(
       sourcePlatform,
@@ -82,6 +135,7 @@ class ContentLauncher {
             contentUrl: contentUrl,
             coverUrl: coverUrl,
             recommendationReason: recommendationReason,
+            initialPosition: initialPosition,
           ),
         ),
       );

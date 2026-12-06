@@ -188,10 +188,10 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
             titleSpacing: compactChrome ? 12 : null,
             title: Semantics(
               header: true,
-              label: 'OpenBiliClaw',
+              label: 'Info Flow',
               child: ExcludeSemantics(
                 child: Text(
-                  'OpenBiliClaw',
+                  'Info Flow',
                   style: TextStyle(
                     color: AppColors.brandStrong,
                     fontSize: 18,

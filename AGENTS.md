@@ -13,7 +13,7 @@ Do not commit `.dart_tool/`, `build/`, local configuration, or generated signing
 
 ## Build, Test, and Development Commands
 
-Run commands from the repository root after Flutter files are present:
+Run commands from the repository root:
 
 ```bash
 flutter pub get                 # Install Dart/Flutter dependencies
@@ -23,7 +23,14 @@ flutter test                    # Run unit and widget tests
 flutter build apk --release     # Build a release Android APK
 ```
 
-The current bootstrap does not yet contain a `pubspec.yaml`, so Flutter commands will become available when the client is added.
+Use `flutter build apk --debug` for an installable Android development build.
+Info Flow uses the Android application ID `io.infoflow.personal`.
+
+## Info Flow reader
+
+- `lib/models/reading.dart` parses optional artifact metadata on content responses.
+- `lib/services/content_launcher.dart` keeps the reader and original playback entry points separate.
+- `lib/views/reader_web_view.dart` loads a single authenticated artifact using `ApiClient.apiUri` on the system network. Android's `MainActivity` installs and expires the scoped WebView session cookie.
 
 ## Coding Style & Naming Conventions
 

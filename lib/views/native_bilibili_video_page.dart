@@ -43,6 +43,7 @@ class NativeBilibiliVideoPage extends StatefulWidget {
     this.contentUrl = '',
     this.coverUrl = '',
     this.recommendationReason = '',
+    this.initialPosition,
   });
 
   final String bvid;
@@ -50,6 +51,7 @@ class NativeBilibiliVideoPage extends StatefulWidget {
   final String contentUrl;
   final String coverUrl;
   final String recommendationReason;
+  final Duration? initialPosition;
 
   @override
   State<NativeBilibiliVideoPage> createState() =>
@@ -65,6 +67,7 @@ class _NativeBilibiliVideoPageState extends State<NativeBilibiliVideoPage> {
   bool _switchingStream = false;
   String? _error;
   bool _loadStarted = false;
+  bool _initialPositionApplied = false;
   int? _selectedQn;
   int? _selectedCid;
   List<DanmakuItem> _danmakuItems = const [];
@@ -199,7 +202,9 @@ class _NativeBilibiliVideoPageState extends State<NativeBilibiliVideoPage> {
     final saved = prefs.getInt(
       'bilibili_progress_${widget.bvid}_${result.cid}',
     );
-    final start = saved != null && saved > 0
+    final start = !_initialPositionApplied && widget.initialPosition != null
+        ? widget.initialPosition
+        : saved != null && saved > 0
         ? Duration(milliseconds: saved)
         : null;
     _videoController = VideoController(_player);
@@ -211,6 +216,7 @@ class _NativeBilibiliVideoPageState extends State<NativeBilibiliVideoPage> {
       ),
       play: true,
     );
+    _initialPositionApplied = true;
     if (!mounted) return;
     setState(() {});
   }

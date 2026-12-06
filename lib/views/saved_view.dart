@@ -340,6 +340,21 @@ class _SavedList extends StatelessWidget {
                         _crossToggle(context, item),
                       ],
                     ),
+                    if (ContentLauncher.canRead(item.reading))
+                      TextButton.icon(
+                        onPressed: () => ContentLauncher.openReading(
+                          context,
+                          reading: item.reading!,
+                          sourcePlatform: item.sourcePlatform,
+                          contentId: item.contentId,
+                          contentUrl: item.contentUrl,
+                          title: item.title,
+                          coverUrl: item.coverUrl,
+                          contentType: item.contentType,
+                        ),
+                        icon: const Icon(Icons.menu_book_outlined, size: 18),
+                        label: const Text('阅读版'),
+                      ),
                     if (item.syncDetail.isNotEmpty)
                       Text(
                         item.syncDetail,
@@ -1047,6 +1062,26 @@ class _HistoryCard extends StatelessWidget {
                   ),
                 ],
               ),
+              if (ContentLauncher.canRead(item.reading))
+                TextButton.icon(
+                  onPressed: () {
+                    unawaited(provider.reportHistoryClick(spec.category, item));
+                    unawaited(
+                      ContentLauncher.openReading(
+                        context,
+                        reading: item.reading!,
+                        sourcePlatform: item.sourcePlatform,
+                        contentId: item.contentId,
+                        contentUrl: item.contentUrl,
+                        title: item.title,
+                        coverUrl: item.coverUrl,
+                        contentType: item.contentType,
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.menu_book_outlined, size: 18),
+                  label: const Text('阅读版'),
+                ),
               if (isRemoved && contextEntries.isNotEmpty) ...[
                 const Divider(height: 16),
                 ...contextEntries.map((entry) => _removalRow(context, entry)),

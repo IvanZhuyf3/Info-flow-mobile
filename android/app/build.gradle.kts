@@ -62,7 +62,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.openbiliclaw.openbiliclaw_app"
+        applicationId = "io.infoflow.personal"
         // Persistent Tailscale identity uses Android Keystore via Keybay.
         minSdk = 31
         targetSdk = flutter.targetSdkVersion

@@ -3,6 +3,25 @@
 OpenBiliClaw 的 Flutter 移动客户端（多平台内容推荐与认知客户端），连接自建的
 [OpenBiliClaw](https://github.com/whiteguo233/OpenBiliClaw) 后端服务（提供 B 站数据 + AI 能力）。
 
+## Info Flow for Android
+
+Info Flow builds alongside OpenBiliClaw under the separate application ID
+`io.infoflow.personal`. In Settings, use a direct connection and enter the
+Info Flow backend URL, including any reverse proxy prefix. The phone must be
+able to reach the Windows host through its system network (for example, through
+the phone's ZeroTier connection).
+
+Bilibili cards with completed reading artifacts show **阅读版** in recommendations,
+saved lists and history. The reader includes **原视频** to open the regular
+player. Timestamp links for the matching video open the player at that position.
+The reader uses the configured backend's reading endpoint and its existing
+session. Standard OpenBiliClaw backends continue to open original content.
+
+Build a development APK from the repository root with `flutter pub get` and
+`flutter build apk --debug`. The APK is written to
+`build/app/outputs/flutter-apk/app-debug.apk`. Android 12 (API 31) or later is
+required.
+
 ## 📌 v0.3.160
 
 - 后端 URL 旁的扫码图标可扫描电脑 Web / 插件的连接二维码并自动重连。

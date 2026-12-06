@@ -1,4 +1,5 @@
 import '../api/utils.dart';
+import 'reading.dart';
 import 'recommendation.dart';
 
 enum SavedListKind {
@@ -20,6 +21,7 @@ class SavedItem {
   final String contentId;
   final String contentUrl;
   final String contentType;
+  final Reading? reading;
   final String title;
   final String coverUrl;
   final String authorName;
@@ -39,6 +41,7 @@ class SavedItem {
     required this.contentId,
     this.contentUrl = '',
     this.contentType = 'video',
+    this.reading,
     this.title = '',
     this.coverUrl = '',
     this.authorName = '',
@@ -72,6 +75,7 @@ class SavedItem {
       sourceName: decodeHtml((json['source_name']?.toString() ?? '').trim()),
       contentId: contentId,
       contentUrl: _text(json['content_url']),
+      reading: Reading.fromJson(json['reading']),
       contentType: _text(json['content_type']).isNotEmpty
           ? _text(json['content_type'])
           : 'video',
@@ -102,6 +106,7 @@ class SavedItem {
     contentId: item.contentId,
     contentUrl: _sanitize(item.contentUrl),
     contentType: item.contentType,
+    reading: item.reading,
     title: _sanitize(item.title),
     coverUrl: _sanitize(item.coverUrl),
     authorName: _sanitize(item.upName),

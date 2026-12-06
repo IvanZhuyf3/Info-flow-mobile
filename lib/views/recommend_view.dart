@@ -193,6 +193,28 @@ class RecommendViewState extends State<RecommendView> {
                                 );
                               }
                             },
+                            onRead: ContentLauncher.canRead(rec.reading)
+                                ? () {
+                                    unawaited(rp.reportClick(rec));
+                                    unawaited(
+                                      ContentLauncher.openReading(
+                                        context,
+                                        reading: rec.reading!,
+                                        sourcePlatform: rec.sourcePlatform,
+                                        contentId: rec.contentId,
+                                        contentUrl: rec.contentUrl,
+                                        fallbackId: rec.bvid,
+                                        title: rec.displayTitle,
+                                        coverUrl: rec.coverUrl,
+                                        contentType: rec.contentType,
+                                        recommendationReason:
+                                            rec.expression.isNotEmpty
+                                            ? rec.expression
+                                            : rec.bodyText,
+                                      ),
+                                    );
+                                  }
+                                : null,
                             onLike: () => _feedback(context, rp, rec, 'like'),
                             onDislike: () =>
                                 _feedback(context, rp, rec, 'dislike'),

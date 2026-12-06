@@ -9,6 +9,7 @@ class RecommendationCard extends StatelessWidget {
     super.key,
     required this.rec,
     this.onTap,
+    this.onRead,
     this.onLike,
     this.onDislike,
     this.onComment,
@@ -20,6 +21,7 @@ class RecommendationCard extends StatelessWidget {
 
   final Recommendation rec;
   final VoidCallback? onTap;
+  final VoidCallback? onRead;
   final VoidCallback? onLike;
   final VoidCallback? onDislike;
   final VoidCallback? onComment;
@@ -45,9 +47,25 @@ class RecommendationCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          child: rec.isTextCard
-              ? _buildTextCard(context, theme)
-              : _buildVideoCard(context, theme),
+          child: Column(
+            children: [
+              rec.isTextCard
+                  ? _buildTextCard(context, theme)
+                  : _buildVideoCard(context, theme),
+              if (onRead != null)
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                    child: FilledButton.tonalIcon(
+                      onPressed: onRead,
+                      icon: const Icon(Icons.menu_book_outlined, size: 18),
+                      label: const Text('阅读版'),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

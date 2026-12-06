@@ -61,7 +61,7 @@ class _OpenBiliClawAppState extends State<OpenBiliClawApp> {
         ),
       ],
       child: MaterialApp(
-        title: 'OpenBiliClaw',
+        title: 'Info Flow',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),

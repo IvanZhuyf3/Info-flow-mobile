@@ -1,4 +1,5 @@
 import '../api/utils.dart';
+import 'reading.dart';
 
 class Recommendation {
   final int id;
@@ -17,6 +18,7 @@ class Recommendation {
   String get sourceLabel =>
       sourceName.isNotEmpty ? sourceName : sourcePlatformLabel(sourcePlatform);
   final String contentType;
+  final Reading? reading;
   final String bodyText;
   final String publishedAt;
   final String publishedLabel;
@@ -45,6 +47,7 @@ class Recommendation {
     this.sourceId = '',
     this.sourceName = '',
     this.contentType = 'video',
+    this.reading,
     this.bodyText = '',
     this.publishedAt = '',
     this.publishedLabel = '',
@@ -90,6 +93,7 @@ class Recommendation {
       sourcePlatform: source,
       sourceId: (json['source_id']?.toString() ?? '').trim(),
       sourceName: decodeHtml((json['source_name']?.toString() ?? '').trim()),
+      reading: Reading.fromJson(json['reading']),
       contentType: _text(json['content_type']).isNotEmpty
           ? _text(json['content_type'])
           : 'video',

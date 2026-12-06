@@ -1,4 +1,5 @@
 import '../api/utils.dart';
+import 'reading.dart';
 import 'recommendation.dart';
 
 /// One bounded content-history category. Mirrors the backend
@@ -69,6 +70,7 @@ class ContentHistoryItem {
   final String contentId;
   final String contentUrl;
   final String contentType;
+  final Reading? reading;
   final String title;
   final String authorName;
   final String coverUrl;
@@ -87,6 +89,7 @@ class ContentHistoryItem {
     this.contentId = '',
     this.contentUrl = '',
     this.contentType = 'video',
+    this.reading,
     this.title = '',
     this.authorName = '',
     this.coverUrl = '',
@@ -124,6 +127,7 @@ class ContentHistoryItem {
       sourceName: decodeHtml((json['source_name']?.toString() ?? '').trim()),
       contentId: _text(json['content_id']),
       contentUrl: contentUrl,
+      reading: Reading.fromJson(json['reading']),
       contentType: _text(json['content_type']).isNotEmpty
           ? _text(json['content_type'])
           : 'video',

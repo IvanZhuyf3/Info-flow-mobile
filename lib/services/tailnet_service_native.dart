@@ -74,7 +74,7 @@ class NativeTailnetService extends TailnetService {
         stateDir: stateDirectory.path,
         appId: Platform.isIOS
             ? 'com.openbiliclaw.mobile'
-            : 'com.openbiliclaw.openbiliclaw_app',
+            : 'io.infoflow.personal',
         logLevel: _enableDiagnosticLogs
             ? TailscaleLogLevel.info
             : TailscaleLogLevel.silent,

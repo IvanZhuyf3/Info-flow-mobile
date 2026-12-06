@@ -48,7 +48,7 @@ class _LoginViewState extends State<LoginView> {
                       const AppBrandMark(size: 64),
                       const SizedBox(height: 18),
                       Text(
-                        'OpenBiliClaw',
+                        'Info Flow',
                         style: theme.textTheme.headlineSmall,
                       ),
                       const SizedBox(height: 6),
