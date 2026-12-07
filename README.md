@@ -13,7 +13,10 @@ the phone's ZeroTier connection).
 
 Bilibili cards with completed reading artifacts show **阅读版** in recommendations,
 saved lists and history. The reader includes **原视频** to open the regular
-player. Timestamp links for the matching video open the player at that position.
+player. On Android, Bilibili video links first open the official Mainland app
+when available, otherwise the canonical HTTPS link opens externally. Part and
+timestamp parameters are passed through; actual playback positioning depends on
+the receiving app. Timestamp links for the matching video supply that position.
 The reader uses the configured backend's reading endpoint and its existing
 session. Standard OpenBiliClaw backends continue to open original content.
 
@@ -65,7 +68,7 @@ App 采用「客户端 + 后端」架构，使用流程：
 - API 返回数据处理调整
 - 推荐页、画像页、历史记录支持「回到顶部」悬浮按钮
 - Android 使用 Material 3 导航，iOS 使用 Cupertino Tab Bar；支持跟随系统的浅色/深色主题、Dynamic Type/大字体、横屏与安全区
-- Bilibili 卡片点击后默认进入 App 内原生播放器（基于 media_kit 移植自 PiliPlus 的思路）；登录态/取流走后端 `/api/bilibili/player/play-url` 协议，后端未就绪时可一键回退内置 WebView
+- Android 的 Bilibili 视频卡片默认尝试打开官方客户端，失败时打开网页；iOS/macOS 继续使用 App 内原生播放器。播放器登录态/取流走后端 `/api/bilibili/player/play-url` 协议，后端未就绪时可一键回退内置 WebView
 - 内置 WebView 播放页会自动带上后端已有的 B 站登录态（优先复用 `play-url` 的 Cookie，否则调一次 `auth/export`），网页版播放/评论无需重新登录；Android 侧为避免 Cookie 值被二次 URL 编码，走同源引导页 + `document.cookie` 写入原始值
 - 原生播放器支持弹幕、字幕、倍速、画质/分 P 切换、记忆播放、双击快进/快退、滑动调音量；WebView 登录后可一键同步 Cookie 到后端
 - 原生播放页支持点赞、投币、收藏、稍后再看、三连、原生评论列表和相关视频推荐

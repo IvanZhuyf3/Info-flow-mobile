@@ -1,5 +1,7 @@
 package com.openbiliclaw.openbiliclaw_app
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
 import android.webkit.CookieManager
 import io.flutter.embedding.android.FlutterActivity
@@ -9,6 +11,25 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "io.infoflow.personal/bilibili")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "openVideo") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val uri = call.argument<String>("url")?.let(Uri::parse)
+                if (uri == null || uri.scheme != "https" || uri.host != "www.bilibili.com" ||
+                    uri.userInfo != null || uri.port != -1 || uri.fragment != null ||
+                    !videoPath.matches(uri.encodedPath.orEmpty()) ||
+                    uri.queryParameterNames.any { it != "p" && it != "t" || uri.getQueryParameters(it).size != 1 } ||
+                    uri.getQueryParameter("p")?.let { !videoPart.matches(it) } == true ||
+                    uri.getQueryParameter("t")?.let { !videoTime.matches(it) } == true
+                ) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                result.success(openBilibiliVideo(uri))
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "io.infoflow.personal/reader")
             .setMethodCallHandler { call, result ->
                 if (call.method != "setSession" && call.method != "clearSession") {
@@ -48,8 +69,33 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    private fun openBilibiliVideo(uri: Uri): Boolean {
+        val videoId = uri.lastPathSegment ?: return false
+        val appLink = Uri.Builder()
+            .scheme("bilibili")
+            .authority("video")
+            .appendPath(videoId)
+            .encodedQuery(uri.encodedQuery)
+            .build()
+        val links = if (uri.encodedQuery.isNullOrEmpty()) listOf(appLink, uri) else listOf(uri, appLink)
+        for (link in links) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, link).setPackage("tv.danmaku.bili"))
+                return true
+            } catch (_: ActivityNotFoundException) {
+                // The app may declare support for only one of these URI schemes.
+            } catch (_: SecurityException) {
+                // Let the caller fall back to the browser when access is denied.
+            }
+        }
+        return false
+    }
+
     companion object {
         private val readerPagePath = Regex("""/[A-Za-z0-9_./~%+-]*api/reading/[A-Za-z0-9_-]+/page""")
         private val cookieValue = Regex("""[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+""")
+        private val videoPath = Regex("""/video/(?:BV[0-9A-Za-z]{10}|av[0-9]+)""", RegexOption.IGNORE_CASE)
+        private val videoPart = Regex("""[1-9][0-9]*""")
+        private val videoTime = Regex("""[0-9]+(?:\.[0-9]+)?""")
     }
 }

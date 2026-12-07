@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -46,9 +47,7 @@ class ContentLauncher {
           onOpenOriginal: (readerContext, start) => open(
             sourcePlatform: sourcePlatform,
             contentId: contentId,
-            contentUrl: start == null
-                ? contentUrl
-                : 'https://www.bilibili.com/video/$id?t=${start.inMilliseconds / 1000}',
+            contentUrl: contentUrl,
             fallbackId: fallbackId,
             title: title,
             coverUrl: coverUrl,
@@ -125,6 +124,46 @@ class ContentLauncher {
       bvid: fallbackId,
     );
     final id = _canonicalId(contentId, fallbackId, source);
+    final isVideo =
+        contentType.trim().isEmpty ||
+        contentType.trim().toLowerCase() == 'video';
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        source == 'bilibili' &&
+        isVideo) {
+      final uri = bilibiliVideoUri(id, contentUrl, initialPosition);
+      if (uri != null) {
+        try {
+          if (await const MethodChannel('io.infoflow.personal/bilibili')
+                  .invokeMethod<bool>('openVideo', {'url': uri.toString()}) ==
+              true)
+            return true;
+        } catch (_) {
+          // Missing client or platform support falls through to HTTPS.
+        }
+        try {
+          return await launchUrl(uri, mode: LaunchMode.externalApplication);
+        } catch (_) {
+          return false;
+        }
+      }
+      // Unknown identifiers must not be interpolated into a custom scheme.
+      final fallback = Uri.tryParse(contentUrl.trim());
+      if (fallback != null &&
+          const {'http', 'https'}.contains(fallback.scheme.toLowerCase()) &&
+          fallback.host.isNotEmpty &&
+          fallback.userInfo.isEmpty) {
+        try {
+          return await launchUrl(
+            fallback,
+            mode: LaunchMode.externalApplication,
+          );
+        } catch (_) {
+          return false;
+        }
+      }
+      return false;
+    }
     if (context != null &&
         _canOpenInAppBilibili(source, id, contentType: contentType)) {
       await Navigator.of(context).push(
@@ -175,11 +214,46 @@ class ContentLauncher {
       return false;
     }
     return switch (defaultTargetPlatform) {
-      TargetPlatform.android ||
-      TargetPlatform.iOS ||
-      TargetPlatform.macOS => source == 'bilibili',
+      TargetPlatform.iOS || TargetPlatform.macOS => source == 'bilibili',
       _ => false,
     };
+  }
+
+  /// Restrict the Android app handoff to canonical video IDs and parameters.
+  static Uri? bilibiliVideoUri(String id, String contentUrl, Duration? start) {
+    if (!RegExp(
+      r'^(?:BV[0-9A-Za-z]{10}|av[0-9]+)$',
+      caseSensitive: false,
+    ).hasMatch(id))
+      return null;
+    final original = Uri.tryParse(contentUrl);
+    final matchingVideo =
+        original != null &&
+        original.scheme == 'https' &&
+        (original.host == 'bilibili.com' ||
+            original.host.endsWith('.bilibili.com')) &&
+        original.userInfo.isEmpty &&
+        original.pathSegments.length >= 2 &&
+        original.pathSegments[0] == 'video' &&
+        original.pathSegments[1].toLowerCase() == id.toLowerCase();
+    final query = <String, String>{};
+    if (matchingVideo) {
+      for (final key in const ['p', 't']) {
+        final value = original.queryParameters[key];
+        final valid = key == 'p'
+            ? RegExp(r'^[1-9][0-9]*$')
+            : RegExp(r'^[0-9]+(?:\.[0-9]+)?$');
+        if (value != null && valid.hasMatch(value)) query[key] = value;
+      }
+    }
+    if (start != null && !start.isNegative) {
+      query['t'] = (start.inMilliseconds / 1000).toString();
+    }
+    return Uri.https(
+      'www.bilibili.com',
+      '/video/$id',
+      query.isEmpty ? null : query,
+    );
   }
 
   /// Pure launch plan shared by the runtime and regression tests. Native app

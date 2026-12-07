@@ -52,12 +52,34 @@ void main() {
   });
 
   group('native launch parity', () {
+    test(
+      'canonical Bilibili video keeps part and timestamp, with reader override',
+      () {
+        final uri = ContentLauncher.bilibiliVideoUri(
+          'BV1234567890',
+          'https://www.bilibili.com/video/BV1234567890?p=2&t=12&share=ignore',
+          const Duration(milliseconds: 24500),
+        );
+        expect(
+          uri.toString(),
+          'https://www.bilibili.com/video/BV1234567890?p=2&t=24.5',
+        );
+        expect(ContentLauncher.bilibiliVideoUri('bad/id', '', null), isNull);
+        expect(
+          ContentLauncher.bilibiliVideoUri(
+            'av123',
+            'https://evil.example/video/av123?p=3',
+            null,
+          ).toString(),
+          'https://www.bilibili.com/video/av123',
+        );
+      },
+    );
     test('preserves Xiaohongshu launch tokens before the web fallback', () {
       final uris = ContentLauncher.buildLaunchUris(
         sourcePlatform: 'xiaohongshu',
         contentId: 'note123',
-        contentUrl:
-            'https://www.xiaohongshu.com/explore/note123?xsec_token=abc%2B123&xsec_source=pc_search',
+        contentUrl: 'https://www.xiaohongshu.com/explore/note123?xsec_token=abc%2B123&xsec_source=pc_search',
       );
 
       expect(uris, hasLength(2));

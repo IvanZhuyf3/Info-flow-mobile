@@ -30,6 +30,7 @@ Info Flow uses the Android application ID `io.infoflow.personal`.
 
 - `lib/models/reading.dart` parses optional artifact metadata on content responses.
 - `lib/services/content_launcher.dart` keeps the reader and original playback entry points separate.
+- Android Bilibili video launches use a validated canonical HTTPS URI and the `io.infoflow.personal/bilibili` channel in `MainActivity` to try package `tv.danmaku.bili`, then fall back to an external HTTPS launch. Reader timestamps override the URL timestamp while preserving its valid part number.
 - `lib/views/reader_web_view.dart` loads a single authenticated artifact using `ApiClient.apiUri` on the system network. Android's `MainActivity` installs and expires the scoped WebView session cookie.
 
 ## Coding Style & Naming Conventions
