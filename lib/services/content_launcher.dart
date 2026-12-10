@@ -9,7 +9,6 @@ import '../models/delight.dart';
 import '../models/reading.dart';
 import '../models/recommendation.dart';
 import '../models/saved_item.dart';
-import '../views/native_bilibili_video_page.dart';
 import '../views/reader_web_view.dart';
 
 class ContentLauncher {
@@ -164,28 +163,12 @@ class ContentLauncher {
       }
       return false;
     }
-    if (context != null &&
-        _canOpenInAppBilibili(source, id, contentType: contentType)) {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => NativeBilibiliVideoPage(
-            bvid: id,
-            title: title,
-            contentUrl: contentUrl,
-            coverUrl: coverUrl,
-            recommendationReason: recommendationReason,
-            initialPosition: initialPosition,
-          ),
-        ),
-      );
-      return true;
-    }
-
     for (final candidate in buildLaunchUris(
       sourcePlatform: sourcePlatform,
       contentId: contentId,
       contentUrl: contentUrl,
       fallbackId: fallbackId,
+      initialPosition: initialPosition,
     )) {
       try {
         if (await launchUrl(candidate, mode: LaunchMode.externalApplication)) {
@@ -197,26 +180,6 @@ class ContentLauncher {
       }
     }
     return false;
-  }
-
-  /// Whether this mobile build can keep Bilibili videos inside an embedded
-  /// web view instead of handing them to the system-native Bilibili app.
-  static bool _canOpenInAppBilibili(
-    String source,
-    String id, {
-    String contentType = 'video',
-  }) {
-    if (kIsWeb || id.isEmpty) return false;
-    if (contentType.trim().isEmpty) {
-      // Legacy data may not carry a content type yet; keep the previous
-      // in-app behavior for unknown types rather than silently breaking taps.
-    } else if (contentType.trim().toLowerCase() != 'video') {
-      return false;
-    }
-    return switch (defaultTargetPlatform) {
-      TargetPlatform.iOS || TargetPlatform.macOS => source == 'bilibili',
-      _ => false,
-    };
   }
 
   /// Restrict the Android app handoff to canonical video IDs and parameters.
@@ -263,6 +226,7 @@ class ContentLauncher {
     required String contentId,
     String contentUrl = '',
     String fallbackId = '',
+    Duration? initialPosition,
   }) {
     final source = normalizeSourcePlatform(
       sourcePlatform,
@@ -270,6 +234,22 @@ class ContentLauncher {
       bvid: fallbackId,
     );
     final id = _canonicalId(contentId, fallbackId, source);
+    if (source == 'bilibili') {
+      final video = bilibiliVideoUri(id, contentUrl, initialPosition);
+      if (video != null) {
+        return [
+          Uri(
+            scheme: 'bilibili',
+            host: 'video',
+            path: '/$id',
+            queryParameters: video.queryParameters.isEmpty
+                ? null
+                : video.queryParameters,
+          ),
+          video,
+        ];
+      }
+    }
     final candidates = _deepLinks(source, id, contentUrl);
     final fallbackText = contentUrl.trim().isNotEmpty
         ? contentUrl.trim()

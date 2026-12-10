@@ -1,11 +1,10 @@
 import '../models/bilibili_auth.dart';
 import '../models/bilibili_interaction.dart';
-import '../models/bilibili_play.dart';
 import 'client.dart';
 
-/// Client for the Bilibili auth/player protocol exposed by the OpenBiliClaw
+/// Client for the Bilibili authentication and interaction protocol exposed by the OpenBiliClaw
 /// backend. The backend owns Bilibili cookies and WBI signing; the mobile
-/// client only exchanges high-level auth and play-url payloads.
+/// client only exchanges high-level API payloads.
 class BilibiliApi {
   final ApiClient _client;
   BilibiliApi(this._client);
@@ -69,31 +68,6 @@ class BilibiliApi {
       timeout: timeoutSeconds,
     );
     return BilibiliCookieSession.fromJson(data);
-  }
-
-  /// `POST /api/bilibili/player/play-url`
-  Future<BilibiliPlayResult> playUrl({
-    required String bvid,
-    int? cid,
-    int? qn,
-    String? preferredCodec,
-    int? fnval,
-    int? fourk,
-  }) async {
-    final data = await _client.post(
-      '/bilibili/player/play-url',
-      body: {
-        'bvid': bvid,
-        'cid': ?cid,
-        'qn': ?qn,
-        if (preferredCodec != null && preferredCodec.isNotEmpty)
-          'preferred_codec': preferredCodec,
-        'fnval': ?fnval,
-        'fourk': ?fourk,
-      },
-      timeout: 30,
-    );
-    return BilibiliPlayResult.fromJson(data);
   }
 
   /// `GET /api/bilibili/video/info?bvid=...`

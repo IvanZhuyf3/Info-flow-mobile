@@ -74,12 +74,7 @@ App 采用「客户端 + 后端」架构，使用流程：
 - API 返回数据处理调整
 - 推荐页、画像页、历史记录支持「回到顶部」悬浮按钮
 - Android 使用 Material 3 导航，iOS 使用 Cupertino Tab Bar；支持跟随系统的浅色/深色主题、Dynamic Type/大字体、横屏与安全区
-- Android 的 Bilibili 视频卡片默认尝试打开官方客户端，失败时打开网页；iOS/macOS 继续使用 App 内原生播放器。播放器登录态/取流走后端 `/api/bilibili/player/play-url` 协议，后端未就绪时可一键回退内置 WebView
-- 内置 WebView 播放页会自动带上后端已有的 B 站登录态（优先复用 `play-url` 的 Cookie，否则调一次 `auth/export`），网页版播放/评论无需重新登录；Android 侧为避免 Cookie 值被二次 URL 编码，走同源引导页 + `document.cookie` 写入原始值
-- 原生播放器支持弹幕、字幕、倍速、画质/分 P 切换、记忆播放、双击快进/快退、滑动调音量；WebView 登录后可一键同步 Cookie 到后端
-- 原生播放页支持点赞、投币、收藏、稍后再看、三连、原生评论列表和相关视频推荐
-- 原生播放页展示 UP 主头像、名称与粉丝数，点击可跳转 B 站原生 App / 网页版空间，并可直接关注 / 取消关注（依赖后端 `GET /api/bilibili/user/card` 与 `POST /api/bilibili/user/follow`；旧版后端会自动隐藏关注按钮）
-- B 站登录态与原生播放器取流协议见 [docs/bilibili-login-and-player-protocol.md](docs/bilibili-login-and-player-protocol.md)
+- Bilibili 视频在 Android 优先打开官方客户端，失败时回退到外部网页；其他平台使用外部应用或浏览器。阅读稿和账号登录仍可在应用内打开。
 - 支持 Bilibili、抖音、小红书、YouTube、X、知乎、Reddit、微博、Linux.do、V2EX 等来源识别；非 Bilibili 内容优先唤起已安装的原生 App，失败时回落到规范化网页地址
 - 支持 Android / iOS / Web / Linux / macOS / Windows
 - Android / iOS 可使用内置 Tailscale，仅让本 App 的后端请求进入 tailnet，无需开放公网端口或安装系统级 VPN
@@ -109,7 +104,6 @@ flutter test integration_test/app_e2e_test.dart -d <device-id>   # 真实 App �
 - `test_e2e/e2e_backend_test.dart`：真实请求后端验证内容历史、保存反馈事件、收藏交叉切换、自动同步配置、健康与 embedding 就绪。
 - `test_e2e/e2e_llm_test.dart`：验证 LLM 驱动的画像素描、惊喜推荐理由、AI 对话回复、待聊确认、活动流汇总。
 - `integration_test/app_e2e_test.dart`：在 Android/iOS 设备或模拟器上真实启动 App，断言四个 tab 加载真实数据、画像页展示 LLM 人格素描、对话发送后收到商汤真实回复。
-- `integration_test/bilibili_webview_login_e2e_test.dart`：验证内置 WebView 首屏带上后端已有的 B 站登录态，并确认同源引导页写入的 Cookie 值不会被二次 URL 编码。
 
 原生 NGA / Atom 建源与 Ego 接管测试可通过通用 driver 运行，并在后端修复时复用同一原生包；
 隔离环境、命令和编译参数约束见 [原生真实测试 driver](docs/native-live-driver.md)。

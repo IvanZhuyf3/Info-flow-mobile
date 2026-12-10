@@ -52,6 +52,19 @@ void main() {
   });
 
   group('native launch parity', () {
+    test('Bilibili external launch retains part and reader timestamp', () {
+      final uris = ContentLauncher.buildLaunchUris(
+        sourcePlatform: 'bilibili',
+        contentId: 'BV1234567890',
+        contentUrl: 'https://www.bilibili.com/video/BV1234567890?p=3&t=4',
+        initialPosition: const Duration(seconds: 42),
+      );
+      expect(uris.first.toString(), 'bilibili://video/BV1234567890?p=3&t=42.0');
+      expect(
+        uris.last.toString(),
+        'https://www.bilibili.com/video/BV1234567890?p=3&t=42.0',
+      );
+    });
     test(
       'canonical Bilibili video keeps part and timestamp, with reader override',
       () {

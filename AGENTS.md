@@ -36,6 +36,7 @@ Info Flow uses the Android application ID `io.infoflow.personal`.
 ## Info Flow Android feed
 
 - The authenticated Android app opens EditorialHomeView from lib/main.dart. It shares the existing login, backend address, and tailnet settings.
+- Video playback is handed off to the corresponding app or system browser. Account sign-in and article reading retain their own WebViews.
 - lib/providers/editorial_feed_controller.dart manages feed paging, per-card undo deadlines, feedback, and the watch-later list. lib/views/editorial_home_view.dart owns scroll positions, bounded refill polling, and external handoff through ContentLauncher.
 - Run flutter test test/editorial_feed_test.dart for swipe, paging, watch-later, connection compatibility, and Android handoff regression coverage. Windows host tests may require an isolated Dart-only Tailscale setup.
 
