@@ -230,6 +230,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         title: const Text('Info Flow'),
         actions: [
           IconButton(
