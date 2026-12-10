@@ -11,14 +11,20 @@ Info Flow backend URL, including any reverse proxy prefix. The phone must be
 able to reach the Windows host through its system network (for example, through
 the phone's ZeroTier connection).
 
-Bilibili cards with completed reading artifacts show **阅读版** in recommendations,
-saved lists and history. The reader includes **原视频** to open the regular
-player. On Android, Bilibili video links first open the official Mainland app
-when available, otherwise the canonical HTTPS link opens externally. Part and
-timestamp parameters are passed through; actual playback positioning depends on
-the receiving app. Timestamp links for the matching video supply that position.
-The reader uses the configured backend's reading endpoint and its existing
-session. Standard OpenBiliClaw backends continue to open original content.
+Android opens on **信息流**. Tap any card to open the original content in its
+platform app or in an external browser. Bilibili video links prefer the
+official Android app and preserve the canonical part and timestamp. Returning
+to Info Flow keeps the card order and scroll position. New batches append.
+
+Swipe right to like a card. Swipe left to hide it and reveal **撤销** in the
+same slot for five seconds. The app sends the dislike after the undo window
+and restores the card if submission fails. The overflow menu gives access to
+the same feedback actions and to **已懂，想看进阶**. The bookmark action manages
+**稍后看** independently of feedback.
+
+The Android feed requires the Info Flow feed, feedback, and refill endpoints
+and uses the existing backend address and authentication session. The
+**连接设置** button can change or test the connection.
 
 Build a development APK from the repository root with `flutter pub get` and
 `flutter build apk --debug`. The APK is written to

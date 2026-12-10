@@ -17,10 +17,15 @@ import 'app_information_view.dart';
 import 'backend_scan_view.dart';
 
 class SettingsView extends StatefulWidget {
-  const SettingsView({super.key, this.scanConnection});
+  const SettingsView({
+    super.key,
+    this.scanConnection,
+    this.connectionOnly = false,
+  });
 
   /// Optional scanner adapter; otherwise opens native camera / image scanning.
   final Future<String?> Function(BuildContext)? scanConnection;
+  final bool connectionOnly;
 
   @override
   State<SettingsView> createState() => _SettingsViewState();
@@ -49,8 +54,10 @@ class _SettingsViewState extends State<SettingsView> {
     _scheme = client.scheme;
     _connectionMode = client.connectionMode;
     _urlController.text = _formatBackendUrl(client);
-    _configApi = ConfigApi(client);
-    _loadAutoSync();
+    if (!widget.connectionOnly) {
+      _configApi = ConfigApi(client);
+      _loadAutoSync();
+    }
   }
 
   Future<void> _loadAutoSync() async {
@@ -135,9 +142,11 @@ class _SettingsViewState extends State<SettingsView> {
       connectionMode: _connectionMode,
     );
     if (!mounted) return;
-    final recommendations = context.read<RecommendProvider>();
-    recommendations.stopPolling();
-    recommendations.startPolling();
+    if (!widget.connectionOnly) {
+      final recommendations = context.read<RecommendProvider>();
+      recommendations.stopPolling();
+      recommendations.startPolling();
+    }
     setState(() => _saving = false);
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -145,7 +154,7 @@ class _SettingsViewState extends State<SettingsView> {
         duration: Duration(seconds: 1),
       ),
     );
-    Navigator.of(context).pop();
+    Navigator.of(context).pop(widget.connectionOnly ? true : null);
   }
 
   Future<void> _importConnection(String value) async {
@@ -651,147 +660,149 @@ class _SettingsViewState extends State<SettingsView> {
                   ),
                 ),
               ],
-              const SizedBox(height: 32),
-              Card(
-                child: ListTile(
-                  key: const Key('customSourcesSettings'),
-                  leading: const Icon(Icons.rss_feed),
-                  title: const Text('自定义来源'),
-                  subtitle: const Text('网站与订阅源 · 份额、频率和登录'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    final chat = await Navigator.push<bool>(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => CustomSourcesView(
-                          api: CustomSourcesApi(context.read<ApiClient>()),
+              if (!widget.connectionOnly) ...[
+                const SizedBox(height: 32),
+                Card(
+                  child: ListTile(
+                    key: const Key('customSourcesSettings'),
+                    leading: const Icon(Icons.rss_feed),
+                    title: const Text('自定义来源'),
+                    subtitle: const Text('网站与订阅源 · 份额、频率和登录'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      final chat = await Navigator.push<bool>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => CustomSourcesView(
+                            api: CustomSourcesApi(context.read<ApiClient>()),
+                          ),
+                        ),
+                      );
+                      if (chat == true && context.mounted) {
+                        Navigator.pop(context, true);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Card(
+                  child: ListTile(
+                    key: const Key('diagnosticsSettings'),
+                    leading: const Icon(Icons.report_outlined),
+                    title: const Text('异常记录'),
+                    subtitle: const Text('采集、模型服务的异常及恢复记录'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      final chat = await Navigator.push<bool>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => DiagnosticsView(
+                            api: DiagnosticsApi(context.read<ApiClient>()),
+                          ),
+                        ),
+                      );
+                      if (chat == true && context.mounted) {
+                        Navigator.pop(context, true);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: context.appColors.surface,
+                    borderRadius: BorderRadius.circular(AppRadius.large),
+                    border: Border.all(color: context.appColors.line),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '保存与同步',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                    );
-                    if (chat == true && context.mounted) {
-                      Navigator.pop(context, true);
-                    }
-                  },
-                ),
-              ),
-              const SizedBox(height: 16),
-              Card(
-                child: ListTile(
-                  key: const Key('diagnosticsSettings'),
-                  leading: const Icon(Icons.report_outlined),
-                  title: const Text('异常记录'),
-                  subtitle: const Text('采集、模型服务的异常及恢复记录'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    final chat = await Navigator.push<bool>(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => DiagnosticsView(
-                          api: DiagnosticsApi(context.read<ApiClient>()),
-                        ),
-                      ),
-                    );
-                    if (chat == true && context.mounted) {
-                      Navigator.pop(context, true);
-                    }
-                  },
-                ),
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: context.appColors.surface,
-                  borderRadius: BorderRadius.circular(AppRadius.large),
-                  border: Border.all(color: context.appColors.line),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '保存与同步',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                '保存时自动同步到对应平台',
-                                style: TextStyle(fontSize: 14),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '默认关闭。收藏和稍后再看始终先保存在本地；关闭时仍可在内容库手动同步。',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: context.appColors.inkMuted,
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  '保存时自动同步到对应平台',
+                                  style: TextStyle(fontSize: 14),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(height: 2),
+                                Text(
+                                  '默认关闭。收藏和稍后再看始终先保存在本地；关闭时仍可在内容库手动同步。',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: context.appColors.inkMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
+                          if (_autoSyncLoading)
+                            const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          else
+                            Switch.adaptive(
+                              value: _autoSync,
+                              onChanged: _autoSyncSaving
+                                  ? null
+                                  : _requestAutoSync,
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: context.appColors.surface,
+                    borderRadius: BorderRadius.circular(AppRadius.large),
+                    border: Border.all(color: context.appColors.line),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '使用说明',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
-                        if (_autoSyncLoading)
-                          const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        else
-                          Switch.adaptive(
-                            value: _autoSync,
-                            onChanged: _autoSyncSaving
-                                ? null
-                                : _requestAutoSync,
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: context.appColors.surface,
-                  borderRadius: BorderRadius.circular(AppRadius.large),
-                  border: Border.all(color: context.appColors.line),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '使用说明',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '• Web、iOS、macOS 默认连接 127.0.0.1:8420\n'
-                      '• Android 模拟器默认使用 10.0.2.2:8420\n'
-                      '• Android 真机请填电脑的局域网 IP 和端口\n'
-                      '• Tailscale 模式请填服务器的 MagicDNS 名称或 100.x 地址\n'
-                      '• 首次连接可网页登录，或使用一次性/短期 Auth Key\n'
-                      '• 有反向代理时可选择 HTTPS\n'
-                      '• 后端开启密码门禁时，应用会自动进入登录页\n'
-                      '• 保存后会立即按新地址重新连接',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: context.appColors.inkMuted,
-                        height: 1.8,
+                      const SizedBox(height: 8),
+                      Text(
+                        '• Web、iOS、macOS 默认连接 127.0.0.1:8420\n'
+                        '• Android 模拟器默认使用 10.0.2.2:8420\n'
+                        '• Android 真机请填电脑的局域网 IP 和端口\n'
+                        '• Tailscale 模式请填服务器的 MagicDNS 名称或 100.x 地址\n'
+                        '• 首次连接可网页登录，或使用一次性/短期 Auth Key\n'
+                        '• 有反向代理时可选择 HTTPS\n'
+                        '• 后端开启密码门禁时，应用会自动进入登录页\n'
+                        '• 保存后会立即按新地址重新连接',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: context.appColors.inkMuted,
+                          height: 1.8,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              const AppInformationLinks(),
+                const SizedBox(height: 16),
+                const AppInformationLinks(),
+              ],
             ],
           ),
         ),

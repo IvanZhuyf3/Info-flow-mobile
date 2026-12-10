@@ -4,9 +4,12 @@ import '../providers/auth_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_chrome.dart';
 import 'app_information_view.dart';
+import 'settings_view.dart';
 
 class LoginView extends StatefulWidget {
-  const LoginView({super.key});
+  const LoginView({super.key, this.showConnectionSettings = false});
+
+  final bool showConnectionSettings;
 
   @override
   State<LoginView> createState() => _LoginViewState();
@@ -47,10 +50,7 @@ class _LoginViewState extends State<LoginView> {
                     children: [
                       const AppBrandMark(size: 64),
                       const SizedBox(height: 18),
-                      Text(
-                        'Info Flow',
-                        style: theme.textTheme.headlineSmall,
-                      ),
+                      Text('Info Flow', style: theme.textTheme.headlineSmall),
                       const SizedBox(height: 6),
                       Text(
                         '登录后连接你的私人推荐后端',
@@ -97,7 +97,13 @@ class _LoginViewState extends State<LoginView> {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      const AppInformationLinks(),
+                      if (widget.showConnectionSettings)
+                        TextButton(
+                          onPressed: _submitting ? null : _changeConnection,
+                          child: const Text('连接设置'),
+                        )
+                      else
+                        const AppInformationLinks(),
                     ],
                   ),
                 ),
@@ -107,6 +113,17 @@ class _LoginViewState extends State<LoginView> {
         ),
       ),
     );
+  }
+
+  Future<void> _changeConnection() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => const SettingsView(connectionOnly: true),
+      ),
+    );
+    if (saved == true && mounted) {
+      await context.read<AuthProvider>().checkStatus();
+    }
   }
 
   Future<void> _login() async {

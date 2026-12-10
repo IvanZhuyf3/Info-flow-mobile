@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -17,6 +18,10 @@ import 'services/tailnet_service.dart';
 import 'theme/app_theme.dart';
 import 'views/login_view.dart';
 import 'views/home_view.dart';
+import 'views/editorial_home_view.dart';
+
+bool get _useEditorialHome =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -112,9 +117,9 @@ class _AppEntryState extends State<AppEntry> {
   Future<void> _init() async {
     final client = context.read<ApiClient>();
     final auth = context.read<AuthProvider>();
-    final chat = context.read<ChatProvider>();
+    final chat = _useEditorialHome ? null : context.read<ChatProvider>();
     await client.loadSettings();
-    await chat.loadShowPendingBadge();
+    await chat?.loadShowPendingBadge();
     if (!mounted) return;
     setState(() => _ready = true);
     // 本地设置就绪后立即进入 App，认证状态在后台校验；如果后端要求登录，
@@ -131,7 +136,10 @@ class _AppEntryState extends State<AppEntry> {
     }
     return Consumer<AuthProvider>(
       builder: (context, auth, _) {
-        if (auth.needsLogin) return const LoginView();
+        if (auth.needsLogin) {
+          return LoginView(showConnectionSettings: _useEditorialHome);
+        }
+        if (_useEditorialHome) return const EditorialHomeView();
         return const HomeView();
       },
     );

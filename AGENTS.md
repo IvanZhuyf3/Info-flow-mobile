@@ -33,6 +33,12 @@ Info Flow uses the Android application ID `io.infoflow.personal`.
 - Android Bilibili video launches use a validated canonical HTTPS URI and the `io.infoflow.personal/bilibili` channel in `MainActivity` to try package `tv.danmaku.bili`, then fall back to an external HTTPS launch. Reader timestamps override the URL timestamp while preserving its valid part number.
 - `lib/views/reader_web_view.dart` loads a single authenticated artifact using `ApiClient.apiUri` on the system network. Android's `MainActivity` installs and expires the scoped WebView session cookie.
 
+## Info Flow Android feed
+
+- The authenticated Android app opens EditorialHomeView from lib/main.dart. It shares the existing login, backend address, and tailnet settings.
+- lib/providers/editorial_feed_controller.dart manages feed paging, per-card undo deadlines, feedback, and the watch-later list. lib/views/editorial_home_view.dart owns scroll positions, bounded refill polling, and external handoff through ContentLauncher.
+- Run flutter test test/editorial_feed_test.dart for swipe, paging, watch-later, connection compatibility, and Android handoff regression coverage. Windows host tests may require an isolated Dart-only Tailscale setup.
+
 ## Coding Style & Naming Conventions
 
 Use Dart null safety, two-space indentation, and `dart format` before committing (`dart format .`). Name files and directories with `lower_snake_case`; use `UpperCamelCase` for classes, widgets, and enums, and `lowerCamelCase` for variables, methods, and parameters. Prefer small feature-focused widgets, immutable state where practical, and `const` constructors. Keep analyzer warnings at zero and follow the repository’s configured `flutter_lints` rules when added.
