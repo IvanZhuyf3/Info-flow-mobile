@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:openbiliclaw_app/api/client.dart';
 import 'package:openbiliclaw_app/providers/editorial_feed_controller.dart';
+import 'package:openbiliclaw_app/theme/app_theme.dart';
 import 'package:openbiliclaw_app/views/editorial_home_view.dart';
 import 'package:provider/provider.dart';
 
@@ -30,6 +31,40 @@ http.Response _json(Map<String, dynamic> body, [int status = 200]) =>
     );
 
 void main() {
+  testWidgets('status-bar icons contrast with the feed background', (
+    tester,
+  ) async {
+    final client = ApiClient(
+      directClientFactory: () =>
+          MockClient((_) async => _json({'state': 'idle', 'items': []})),
+    );
+
+    final appBarOverlay = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is AnnotatedRegion<SystemUiOverlayStyle>,
+      ),
+    );
+    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+      await tester.pumpWidget(
+        Provider.value(
+          value: client,
+          child: MaterialApp(theme: theme, home: const EditorialHomeView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final overlay = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+        appBarOverlay,
+      );
+      expect(
+        overlay.value.statusBarIconBrightness,
+        theme.brightness == Brightness.light
+            ? Brightness.dark
+            : Brightness.light,
+      );
+    }
+  });
+
   testWidgets('opens the Bilibili app and keeps scroll offset on resume', (
     tester,
   ) async {
