@@ -259,7 +259,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       if (_feed.loaded(bucket) &&
           !_resumed.contains(bucket) &&
           scroll.hasClients &&
-          list != null) {
+          list != null &&
+          list.$1.isNotEmpty) {
         final index = list.$1.indexWhere(
           (item) => item.id == _feed.resumeIds[bucket],
         );
@@ -688,22 +689,20 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     final waiting = isFeed && _feed.waitingForRefill;
     final quota = isFeed && _feed.quotaReached;
     final cooling = isFeed && _feed.refillCooldown > Duration.zero;
-    final refillMessage = isFeed ? _refillMessage() : null;
+    final emptyMessage = !empty
+        ? null
+        : !_feed.loaded(bucket)
+        ? '正在连接…'
+        : isFeed
+        ? '暂时没有新内容。'
+        : '还没有稍后看的内容。';
     final message =
         error ??
         (submitting && !waiting
             ? '正在请求新内容…'
             : changingTopics
             ? '正在更新主题…'
-            : refillMessage != null
-            ? refillMessage
-            : empty && !_feed.loaded(bucket)
-            ? '正在连接…'
-            : empty
-            ? isFeed
-                  ? '暂时没有新内容。'
-                  : '还没有稍后看的内容。'
-            : null);
+            : (isFeed ? _refillMessage() : null) ?? emptyMessage);
     final showProgress =
         empty &&
         _feed.loading(bucket) &&

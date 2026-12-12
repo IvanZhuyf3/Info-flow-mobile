@@ -146,7 +146,7 @@ void main() {
       await tester.pumpAndSettle();
       positions[bucket] = tester.getRect(card);
     }
-    expect(refillRequests, 1);
+    expect(refillRequests, 0);
     expect(find.byTooltip('阅读版'), findsNothing);
     final initialLoads = Map<String, int>.of(loads);
 
@@ -177,7 +177,7 @@ void main() {
     final finishedLoads = Map<String, int>.of(loads);
     await tester.pump(const Duration(minutes: 2));
     expect(loads, finishedLoads);
-    expect(refillRequests, 1);
+    expect(refillRequests, 0);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('limits requests for readings that stay deferred', (

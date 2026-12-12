@@ -697,6 +697,7 @@ void personalEditionTests() {
     response = {
       ..._edition([], state: 'refilling'),
       'items': null,
+      'selected_topics': null,
       'refill': {'phase': 'reviewing'},
     };
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -731,6 +732,7 @@ void personalEditionTests() {
     final client = ApiClient(
       directClientFactory: () => MockClient((request) async {
         if (request.url.path.endsWith('/refill')) refills++;
+        if (request.method != 'GET') return _json({'ok': true});
         loads++;
         if (loads == 2) throw TimeoutException('test timeout');
         return _json({

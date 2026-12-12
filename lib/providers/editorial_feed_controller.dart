@@ -185,8 +185,8 @@ class EditorialPage {
   final EditorialFeedStatus status;
   final String? edition;
   final String? resumeId;
-  final List<String> topics;
-  final List<String> selectedTopics;
+  final List<String>? topics;
+  final List<String>? selectedTopics;
   final EditorialRefill? refill;
 }
 
@@ -217,13 +217,13 @@ class EditorialFeedApi {
       throw const FormatException('Unexpected Info Flow feed response');
     }
 
-    List<String> strings(Object? values) => values is List
+    List<String>? strings(Object? values) => values is List
         ? values
               .whereType<String>()
               .where((value) => value.isNotEmpty)
               .toSet()
               .toList()
-        : const [];
+        : null;
     String? nonempty(Object? value) =>
         value is String && value.isNotEmpty ? value : null;
 
@@ -477,9 +477,10 @@ class EditorialFeedController extends ChangeNotifier {
             ? _now().add(Duration(seconds: retryAfterSeconds))
             : null;
         if (page.edition != null) {
+          final nextSelectedTopics = page.selectedTopics ?? selectedTopics;
           final scopeChanged =
               edition != page.edition ||
-              !listEquals(selectedTopics, page.selectedTopics);
+              !listEquals(selectedTopics, nextSelectedTopics);
           final keepItems =
               checkingProgress ||
               wasWaiting ||
@@ -490,8 +491,8 @@ class EditorialFeedController extends ChangeNotifier {
             _cursor = null;
           }
           edition = page.edition;
-          topics = page.topics;
-          selectedTopics = page.selectedTopics;
+          topics = page.topics ?? topics;
+          selectedTopics = nextSelectedTopics;
         }
         if (page.items.isNotEmpty) _cursor = page.items.last.id;
         for (final item in page.items) {

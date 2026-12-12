@@ -463,7 +463,7 @@ class ApiClient {
           mode: selectedMode,
         );
       }
-      if (res.statusCode == 200 && res.body.trim().isNotEmpty) {
+      if (res.statusCode == 200) {
         _decodeMap(res.body);
         return BackendConnectionStatus.reachable;
       }
