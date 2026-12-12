@@ -11,13 +11,20 @@ Info Flow backend URL, including any reverse proxy prefix. The phone must be
 able to reach the Windows host through its system network (for example, through
 the phone's ZeroTier connection).
 
-Info Flow 0.3.0 opens on **信息流**. Each card starts with the insight, followed
+Info Flow 0.3.1 opens on **信息流**. Each card starts with the insight, followed
 by the original title, attribution, topic and video length when available.
 Tap a card to open the original in its platform app or in an external
 browser. Bilibili links prefer the official Android app and preserve the
 canonical part and timestamp. The app keeps its place when you return. When
 you reopen Info Flow, it can resume at the most recent item you viewed or
 opened on a compatible backend.
+
+When a BiliNote reading is ready, its card shows a **阅读版** button in both
+**信息流** and **稍后看**. It opens the reading inside Info Flow using the
+existing backend session over the phone's system network.
+While either list has a pending reading, the app checks its status every
+30 seconds in the foreground, up to 12 times. New readings appear in place
+as they become available.
 
 The daily edition starts with up to eight cards, including eligible
 unread items. At the end of the list, tap **再取一批** to request more.

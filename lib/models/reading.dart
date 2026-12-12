@@ -13,6 +13,22 @@ class Reading {
   final String mode;
   final String readingUrl;
 
+  bool get waiting => switch (status) {
+    ReadingStatus.pending || ReadingStatus.deferred => true,
+    _ => false,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is Reading &&
+      status == other.status &&
+      artifactId == other.artifactId &&
+      mode == other.mode &&
+      readingUrl == other.readingUrl;
+
+  @override
+  int get hashCode => Object.hash(status, artifactId, mode, readingUrl);
+
   // Treat the ID as a single opaque URL path segment.
   bool get canOpen =>
       status == ReadingStatus.ready &&

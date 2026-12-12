@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../api/client.dart';
+import '../models/reading.dart';
 import '../providers/auth_provider.dart';
 import '../providers/editorial_feed_controller.dart';
 import '../services/content_launcher.dart';
@@ -24,6 +25,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   static const _listTop = 12.0;
   static const _pollBudget = 30;
   static const _pollInterval = Duration(seconds: 5);
+  static const _readingPollBudget = 12;
+  static const _readingPollInterval = Duration(seconds: 30);
   late final ApiClient _client = context.read<ApiClient>();
   late EditorialFeedController _feed;
   final _feedScroll = ScrollController();
@@ -34,8 +37,12 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   final _lastAnchor = <EditorialBucket, String>{};
   EditorialBucket _selected = EditorialBucket.feed;
   Timer? _poll;
+  Timer? _readingPoll;
   Timer? _visibilityTimer;
   int _pollsRemaining = 0;
+  int _readingPollsRemaining = 0;
+  Set<String> _readingPollIds = {};
+  bool _refreshingReadings = false;
   String? _requestedDailyEdition;
   (String?, String)? _shownScope;
   DateTime? _lastEditionCheck;
@@ -64,6 +71,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     _requestedDailyEdition = null;
     _shownScope = null;
     _lastEditionCheck = null;
+    _readingPollIds = {};
+    _readingPollsRemaining = 0;
   }
 
   Future<void> _loadInitial({bool checkingDay = false}) async {
@@ -85,8 +94,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _poll?.cancel();
-    _visibilityTimer?.cancel();
+    _pauseTracking();
     _feed.dispose();
     _feedScroll.dispose();
     _laterScroll.dispose();
@@ -109,6 +117,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   void _pauseTracking() {
     _poll?.cancel();
     _poll = null;
+    _readingPoll?.cancel();
+    _readingPoll = null;
     _visibilityTimer?.cancel();
   }
 
@@ -143,6 +153,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   }
 
   void _schedulePoll() {
+    _scheduleReadingPoll();
     if (!mounted ||
         !_foreground ||
         _overlayOpen ||
@@ -160,6 +171,38 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       _pollsRemaining--;
       unawaited(_feed.load(EditorialBucket.feed));
     });
+  }
+
+  void _scheduleReadingPoll() {
+    if (!mounted || !_foreground || _overlayOpen || _opening) return;
+    final pending = _feed.pendingReadingIds;
+    if (pending.any((id) => !_readingPollIds.contains(id))) {
+      _readingPollsRemaining = _readingPollBudget;
+    }
+    _readingPollIds = pending;
+    if (!_feed.canRefreshReadings) {
+      _readingPoll?.cancel();
+      _readingPoll = null;
+      return;
+    }
+    if (_readingPollsRemaining == 0 ||
+        _readingPoll != null ||
+        _refreshingReadings) {
+      return;
+    }
+    _readingPoll = Timer(_readingPollInterval, _pollReadings);
+  }
+
+  Future<void> _pollReadings() async {
+    _readingPoll = null;
+    _readingPollsRemaining--;
+    _refreshingReadings = true;
+    try {
+      await _feed.refreshReadings();
+    } finally {
+      _refreshingReadings = false;
+      _scheduleReadingPoll();
+    }
   }
 
   ScrollController _scrollFor(EditorialBucket bucket) =>
@@ -340,7 +383,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     }
   }
 
-  Future<void> _open(EditorialItem item) async {
+  Future<void> _open(EditorialItem item, {Reading? reading}) async {
     if (_opening) return;
     _opening = true;
     _pauseTracking();
@@ -358,16 +401,34 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
             parsed.host.endsWith('.bilibili.com')) &&
         parsed.pathSegments.length >= 2 &&
         parsed.pathSegments.first == 'video';
+    final contentId = fromVideoUrl ? parsed.pathSegments[1] : item.id;
+    final contentUrl = verified ? item.url : '';
+
+    void recordOpen() {
+      _lastAnchor[bucket] = _visibleAnchor(bucket) ?? item.id;
+      feed.recordProgress(bucket, item.id, EditorialAction.open);
+    }
+
     try {
+      if (reading != null) {
+        recordOpen();
+        await ContentLauncher.openReading(
+          context,
+          reading: reading,
+          sourcePlatform: item.platform,
+          contentId: contentId,
+          contentUrl: contentUrl,
+        );
+        return;
+      }
       final opened = await ContentLauncher.open(
         sourcePlatform: item.platform,
-        contentId: fromVideoUrl ? parsed.pathSegments[1] : item.id,
-        contentUrl: verified ? item.url : '',
+        contentId: contentId,
+        contentUrl: contentUrl,
       );
       if (!mounted || !identical(_feed, feed)) return;
       if (opened) {
-        _lastAnchor[bucket] = _visibleAnchor(bucket) ?? item.id;
-        feed.recordProgress(bucket, item.id, EditorialAction.open);
+        recordOpen();
       } else {
         _showNotice('无法打开原内容。');
       }
@@ -485,6 +546,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
                         final item = items[index];
+                        final reading = item.reading;
                         final rating = _feed.rating(item.id);
                         return Padding(
                           key: ValueKey(item.id),
@@ -506,6 +568,11 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                   item: item,
                                   metrics: metrics,
                                   open: () => _open(item),
+                                  openReading:
+                                      reading != null &&
+                                          ContentLauncher.canRead(reading)
+                                      ? () => _open(item, reading: reading)
+                                      : null,
                                   save: _feed.saving(item.id)
                                       ? null
                                       : () => _feed.toggleSaved(item),

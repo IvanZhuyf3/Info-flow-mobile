@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
+import '../models/reading.dart';
 
 enum EditorialBucket { feed, later }
 
@@ -48,6 +49,7 @@ class EditorialItem {
     this.known = false,
     this.topic = '',
     this.duration = 0,
+    this.reading,
   });
 
   factory EditorialItem.fromJson(Map<String, dynamic> json) {
@@ -68,6 +70,7 @@ class EditorialItem {
       duration: duration is num && duration.isFinite && duration > 0
           ? duration.toInt()
           : 0,
+      reading: Reading.fromJson(json['reading']),
     );
   }
 
@@ -83,22 +86,33 @@ class EditorialItem {
   final bool known;
   final String topic;
   final int duration;
+  final Reading? reading;
 
   EditorialItem withFeedback({bool? liked, bool? saved, bool? known}) =>
-      EditorialItem(
-        id: id,
-        title: title,
-        url: url,
-        platform: platform,
-        author: author,
-        summary: summary,
-        imageUrl: imageUrl,
-        liked: liked ?? this.liked,
-        saved: saved ?? this.saved,
-        known: known ?? this.known,
-        topic: topic,
-        duration: duration,
-      );
+      _copy(liked: liked, saved: saved, known: known, reading: reading);
+
+  EditorialItem withReading(Reading? reading) => _copy(reading: reading);
+
+  EditorialItem _copy({
+    bool? liked,
+    bool? saved,
+    bool? known,
+    required Reading? reading,
+  }) => EditorialItem(
+    id: id,
+    title: title,
+    url: url,
+    platform: platform,
+    author: author,
+    summary: summary,
+    imageUrl: imageUrl,
+    liked: liked ?? this.liked,
+    saved: saved ?? this.saved,
+    known: known ?? this.known,
+    topic: topic,
+    duration: duration,
+    reading: reading,
+  );
 }
 
 class EditorialPage {
@@ -249,8 +263,65 @@ class EditorialFeedController extends ChangeNotifier {
   String? _cursor;
   bool _disposed = false;
 
+  Map<String, EditorialItem> _cards(EditorialBucket bucket) =>
+      bucket == EditorialBucket.feed ? _feed : _later;
+
   List<EditorialItem> items(EditorialBucket bucket) =>
-      (bucket == EditorialBucket.feed ? _feed : _later).values.toList();
+      _cards(bucket).values.toList();
+
+  Set<String> get pendingReadingIds => {
+    for (final bucket in EditorialBucket.values)
+      for (final item in _cards(bucket).values)
+        if (item.reading?.waiting == true) item.id,
+  };
+
+  Iterable<EditorialBucket> get _readingRefreshBuckets =>
+      EditorialBucket.values.where(
+        (bucket) =>
+            !loading(bucket) &&
+            !requiresLogin(bucket) &&
+            (bucket != EditorialBucket.feed || !refilling) &&
+            _cards(bucket).values.any((item) => item.reading?.waiting == true),
+      );
+
+  bool get canRefreshReadings =>
+      !_disposed && _readingRefreshBuckets.isNotEmpty;
+
+  Future<void> refreshReadings() async {
+    if (_disposed) return;
+    await Future.wait(_readingRefreshBuckets.map(_refreshReadings));
+  }
+
+  Future<void> _refreshReadings(EditorialBucket bucket) async {
+    final cards = _cards(bucket);
+    final waiting = {
+      for (final item in cards.values)
+        if (item.reading?.waiting == true) item.id: item.reading,
+    };
+    final EditorialPage page;
+    try {
+      page = await _api.load(bucket);
+    } catch (_) {
+      // Keep the displayed cards and retry with the next scheduled refresh.
+      return;
+    }
+    if (_disposed || loading(bucket)) return;
+    var changed = false;
+    for (final latest in page.items) {
+      final item = cards[latest.id];
+      final previous = waiting[latest.id];
+      // A regular list load can replace metadata during this request.
+      if (item == null ||
+          previous == null ||
+          !identical(item.reading, previous) ||
+          latest.reading == previous) {
+        continue;
+      }
+      cards[item.id] = item.withReading(latest.reading);
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
 
   bool loaded(EditorialBucket bucket) => _loaded.contains(bucket);
   bool loading(EditorialBucket bucket) => _loading.contains(bucket);

@@ -216,6 +216,7 @@ class EditorialCard extends StatelessWidget {
     required this.item,
     required this.metrics,
     required this.open,
+    this.openReading,
     required this.save,
     required this.like,
     required this.dislike,
@@ -227,6 +228,7 @@ class EditorialCard extends StatelessWidget {
   final EditorialItem item;
   final EditorialCardMetrics metrics;
   final VoidCallback open;
+  final VoidCallback? openReading;
   final VoidCallback? save;
   final VoidCallback? like;
   final VoidCallback? dislike;
@@ -381,6 +383,12 @@ class EditorialCard extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
+                    if (openReading != null)
+                      IconButton(
+                        tooltip: '阅读版',
+                        onPressed: openReading,
+                        icon: const Icon(Icons.article_outlined),
+                      ),
                     IconButton(
                       tooltip: item.liked ? '已喜欢' : '喜欢',
                       onPressed: item.liked ? null : like,
