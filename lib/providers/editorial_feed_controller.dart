@@ -123,6 +123,7 @@ class EditorialItem {
     this.topic = '',
     this.duration = 0,
     this.reading,
+    this.canCreateReading = false,
   });
 
   factory EditorialItem.fromJson(Map<String, dynamic> json) {
@@ -147,6 +148,8 @@ class EditorialItem {
           ? duration.toInt()
           : 0,
       reading: Reading.fromJson(json['reading']),
+      canCreateReading:
+          read('platform') == 'bilibili' && json['can_create_reading'] == true,
     );
   }
 
@@ -166,6 +169,7 @@ class EditorialItem {
   final String topic;
   final int duration;
   final Reading? reading;
+  final bool canCreateReading;
 
   bool get hasDislike =>
       disliked || (known && reason == DislikeReason.known.name);
@@ -217,6 +221,7 @@ class EditorialItem {
     topic: topic,
     duration: duration,
     reading: reading,
+    canCreateReading: canCreateReading,
   );
 }
 
@@ -321,6 +326,30 @@ class EditorialFeedApi {
     }
   }
 
+  Future<Reading> createReading(String id) async {
+    final response = await _client.post('/info-flow/reading', body: {'id': id});
+    final reading = Reading.fromJson(response['reading']);
+    if (reading == null) {
+      throw const FormatException('Unexpected reading response');
+    }
+    return reading;
+  }
+
+  Future<Map<String, Reading>> readingStatuses(List<String> ids) async {
+    final query = ids
+        .map((id) => 'id=${Uri.encodeQueryComponent(id)}')
+        .join('&');
+    final response = await _client.get(
+      '/info-flow/readings?$query',
+      retryTransient: false,
+    );
+    final readings = response['readings'];
+    if (readings is! Map<String, dynamic>) {
+      throw const FormatException('Unexpected reading status response');
+    }
+    return {for (final id in ids) id: ?Reading.fromJson(readings[id])};
+  }
+
   Future<void> refill(
     String? after, {
     bool? manual,
@@ -416,6 +445,10 @@ class EditorialFeedController extends ChangeNotifier {
   final _rating = <String>{};
   final _saving = <String>{};
   final _favoriting = <String>{};
+  final _creatingReadings = <String>{};
+  final _checkingReadings = <String>{};
+  final _readingUpdates = <String, ({int revision, Reading reading})>{};
+  int _readingRevision = 0;
   final _ratingsLocally =
       <String, ({bool liked, bool known, bool disliked, String reason})>{};
   final _savedLocally = <String, bool>{};
@@ -479,22 +512,118 @@ class EditorialFeedController extends ChangeNotifier {
             !requiresLogin(bucket) &&
             (bucket != EditorialBucket.feed || !refilling) &&
             error(bucket) == null &&
-            _cards(bucket).values.any((item) => item.reading?.waiting == true),
+            _cards(bucket).values.any(
+              (item) => !item.canCreateReading && item.reading?.waiting == true,
+            ),
       );
 
   bool get canRefreshReadings =>
-      !_disposed && _readingRefreshBuckets.isNotEmpty;
+      !_disposed &&
+      (_managedPendingReadings.isNotEmpty || _readingRefreshBuckets.isNotEmpty);
 
   Future<void> refreshReadings() async {
     if (_disposed) return;
-    await Future.wait(_readingRefreshBuckets.map(_refreshReadings));
+    await Future.wait([
+      _checkReadingStatuses(_managedPendingReadings),
+      ..._readingRefreshBuckets.map(_refreshLegacyReadings),
+    ]);
   }
 
-  Future<void> _refreshReadings(EditorialBucket bucket) async {
+  Set<String> get _managedPendingReadings => {
+    for (final bucket in EditorialBucket.values)
+      if (!requiresLogin(bucket))
+        for (final item in _cards(bucket).values)
+          if (item.canCreateReading && item.reading?.waiting == true) item.id,
+  };
+
+  bool readingBusy(String id) =>
+      _creatingReadings.contains(id) || _checkingReadings.contains(id);
+
+  Future<void> createReading(EditorialItem item) async {
+    final id = item.id;
+    final current = _item(id, EditorialBucket.feed);
+    if (_disposed ||
+        current == null ||
+        !current.canCreateReading ||
+        (current.reading != null &&
+            current.reading!.status != ReadingStatus.failed) ||
+        !_creatingReadings.add(id)) {
+      return;
+    }
+    notifyListeners();
+    try {
+      final reading = await _api.createReading(id);
+      if (!_disposed) _mergeManagedReading(id, reading);
+    } catch (_) {
+      if (!_disposed) _notice = '阅读版请求失败，请重试。';
+    } finally {
+      _creatingReadings.remove(id);
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> checkReading(String id) async {
+    await _checkReadingStatuses({id}, manual: true);
+  }
+
+  Future<void> _checkReadingStatuses(
+    Set<String> ids, {
+    bool manual = false,
+  }) async {
+    final pending = ids.where((id) => !readingBusy(id)).toList();
+    if (_disposed || pending.isEmpty) return;
+    _checkingReadings.addAll(pending);
+    final revision = _readingRevision;
+    if (manual) notifyListeners();
+    try {
+      for (var i = 0; i < pending.length; i += 30) {
+        final readings = await _api.readingStatuses(
+          pending.skip(i).take(30).toList(),
+        );
+        if (_disposed) return;
+        for (final entry in readings.entries) {
+          _mergeManagedReading(
+            entry.key,
+            entry.value,
+            requestRevision: revision,
+          );
+        }
+      }
+    } catch (_) {
+      if (manual && !_disposed) _notice = '暂时无法检查阅读版，请重试。';
+    } finally {
+      _checkingReadings.removeAll(pending);
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Reading? _mergeManagedReading(
+    String id,
+    Reading? reading, {
+    int? requestRevision,
+  }) {
+    final current = _readingUpdates[id];
+    if (current != null &&
+        (reading == null ||
+            (requestRevision != null && current.revision > requestRevision) ||
+            (current.reading.canOpen && !reading.canOpen))) {
+      return current.reading;
+    }
+    if (reading == null || current?.reading == reading) return reading;
+    _readingUpdates[id] = (revision: ++_readingRevision, reading: reading);
+    for (final bucket in EditorialBucket.values) {
+      final cards = _cards(bucket);
+      if (cards[id] case final item?) cards[id] = item.withReading(reading);
+    }
+    return reading;
+  }
+
+  Future<void> _refreshLegacyReadings(EditorialBucket bucket) async {
     final cards = _cards(bucket);
     final waiting = {
       for (final item in cards.values)
-        if (item.reading?.waiting == true) item.id: item.reading,
+        if (!item.canCreateReading && item.reading?.waiting == true)
+          item.id: item.reading,
     };
     final EditorialPage page;
     try {
@@ -626,6 +755,7 @@ class EditorialFeedController extends ChangeNotifier {
     }
     if (_disposed || !_loading.add(bucket)) return null;
     final requestRevision = _feedbackRevision;
+    final readingRevision = _readingRevision;
     final requestHistoryRevision = _historyRevision;
     notifyListeners();
     try {
@@ -658,7 +788,16 @@ class EditorialFeedController extends ChangeNotifier {
         final local = pending(item.id) || preserve(_lastRatingRevision[item.id])
             ? _ratingsLocally[item.id]
             : null;
-        return item.withFeedback(
+        final current = item.canCreateReading
+            ? item.withReading(
+                _mergeManagedReading(
+                  item.id,
+                  item.reading,
+                  requestRevision: readingRevision,
+                ),
+              )
+            : item;
+        return current.withFeedback(
           liked: local?.liked,
           known: local?.known,
           disliked: local?.disliked,

@@ -706,7 +706,6 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
                         final item = items[index];
-                        final reading = item.reading;
                         final rating = _feed.rating(item.id);
                         final favorite = _feed.supportsBatches
                             ? IconButton(
@@ -749,11 +748,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                   item: item,
                                   metrics: metrics,
                                   open: () => _open(item),
-                                  openReading:
-                                      reading != null &&
-                                          ContentLauncher.canRead(reading)
-                                      ? () => _open(item, reading: reading)
-                                      : null,
+                                  readingAction: _readingAction(item),
                                   save: _feed.saving(item.id)
                                       ? null
                                       : () => _feed.toggleSaved(
@@ -806,6 +801,43 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
         ),
       ),
     );
+  }
+
+  Widget? _readingAction(EditorialItem item) {
+    final reading = item.reading;
+    if (reading != null && ContentLauncher.canRead(reading)) {
+      return IconButton(
+        tooltip: '阅读版',
+        onPressed: () => _open(item, reading: reading),
+        icon: const Icon(Icons.article_outlined),
+      );
+    }
+    if (!item.canCreateReading) return null;
+
+    final busy = _feed.readingBusy(item.id);
+    return switch (reading?.status) {
+      ReadingStatus.pending || ReadingStatus.deferred => IconButton(
+        tooltip: reading!.status == ReadingStatus.deferred
+            ? '阅读版等待处理，点击查看进度'
+            : '阅读版生成中，点击查看进度',
+        onPressed: busy ? null : () => _feed.checkReading(item.id),
+        icon: Icon(
+          reading.status == ReadingStatus.deferred
+              ? Icons.schedule
+              : Icons.timelapse,
+        ),
+      ),
+      null || ReadingStatus.failed => IconButton(
+        tooltip: busy
+            ? '正在请求阅读版'
+            : reading == null
+            ? '生成阅读版'
+            : '重试生成阅读版',
+        onPressed: busy ? null : () => _feed.createReading(item),
+        icon: Icon(reading == null ? Icons.note_add_outlined : Icons.refresh),
+      ),
+      ReadingStatus.ready => null,
+    };
   }
 
   void _rememberLayout(

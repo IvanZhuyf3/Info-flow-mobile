@@ -21,19 +21,26 @@ const _ready = {
   'reading_url': 'https://example.com/unused?token=untrusted',
 };
 
-Map<String, dynamic> _item(String id, {Object? reading}) => {
+Map<String, dynamic> _item(
+  String id, {
+  Object? reading,
+  bool eligible = false,
+  String platform = 'bilibili',
+}) => {
   'id': id,
   'title': 'Card $id',
   'url': _source,
-  'platform': 'bilibili',
+  'platform': platform,
   'reading': ?reading,
+  if (eligible) 'can_create_reading': true,
 };
 
-http.Response _json(Map<String, Object?> body) => http.Response(
-  jsonEncode(body),
-  200,
-  headers: {'content-type': 'application/json; charset=utf-8'},
-);
+http.Response _json(Map<String, Object?> body, [int status = 200]) =>
+    http.Response(
+      jsonEncode(body),
+      status,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
 
 Widget _app(ApiClient client) => Provider.value(
   value: client,
@@ -41,6 +48,193 @@ Widget _app(ApiClient client) => Provider.value(
 );
 
 void main() {
+  test(
+    'managed polling uses at most thirty IDs and includes later history pages',
+    () async {
+      final checks = <List<String>>[];
+      final pending = {'status': 'pending', 'mode': 'text'};
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.url.path.endsWith('/readings')) {
+            final ids = request.url.queryParametersAll['id']!;
+            checks.add(ids);
+            return _json({
+              'readings': {for (final id in ids) id: _ready},
+            });
+          }
+          final bucket = request.url.queryParameters['bucket'];
+          final history = bucket == 'history';
+          final first = request.url.queryParameters['after'] == null;
+          return _json({
+            'state': 'ready',
+            'edition': 'current',
+            if (!history) 'batch_id': 'test',
+            if (history && first) 'has_more': true,
+            'items': [
+              if (history && !first)
+                _item(
+                  'bilibili:history/older',
+                  eligible: true,
+                  reading: pending,
+                )
+              else if (history)
+                _item('item-0', eligible: true, reading: pending)
+              else
+                for (var i = 0; i < 30; i++)
+                  _item('item-$i', eligible: true, reading: pending),
+            ],
+          });
+        }),
+      );
+      final controller = EditorialFeedController(EditorialFeedApi(client));
+      addTearDown(controller.dispose);
+      await controller.load(EditorialBucket.feed);
+      await controller.load(EditorialBucket.history);
+      await controller.load(EditorialBucket.history, loadMore: true);
+      await controller.refreshReadings();
+
+      expect(checks.map((ids) => ids.length), [30, 1]);
+      expect(checks.last, ['bilibili:history/older']);
+      expect(
+        controller
+            .items(EditorialBucket.history)
+            .every((item) => item.reading!.canOpen),
+        isTrue,
+      );
+      expect(controller.pendingReadingIds, isEmpty);
+    },
+  );
+
+  test('a delayed list cannot reset a newly requested reading', () async {
+    final stale = Completer<http.Response>();
+    final created = Completer<http.Response>();
+    final requests = <Map<String, dynamic>>[];
+    var laterLoads = 0;
+    final client = ApiClient(
+      directClientFactory: () => MockClient((request) async {
+        if (request.method == 'POST') {
+          requests.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return created.future;
+        }
+        if (request.url.queryParameters['bucket'] == 'later' &&
+            laterLoads++ == 1) {
+          return stale.future;
+        }
+        return _json({
+          'state': 'ready',
+          'items': [_item('shared', eligible: true)],
+        });
+      }),
+    );
+    final controller = EditorialFeedController(EditorialFeedApi(client));
+    addTearDown(controller.dispose);
+    await controller.load(EditorialBucket.feed);
+    await controller.load(EditorialBucket.later);
+    final oldLoad = controller.load(EditorialBucket.later);
+    final card = controller.items(EditorialBucket.feed).single;
+    final create = controller.createReading(card);
+    await controller.createReading(card);
+    created.complete(
+      _json({
+        'reading': {'status': 'pending', 'mode': 'text'},
+      }, 202),
+    );
+    await create;
+    stale.complete(
+      _json({
+        'state': 'ready',
+        'items': [
+          _item('shared', eligible: true, reading: {'status': 'failed'}),
+        ],
+      }),
+    );
+    await oldLoad;
+
+    expect(requests, [
+      {'id': 'shared'},
+    ]);
+    for (final bucket in [EditorialBucket.feed, EditorialBucket.later]) {
+      expect(controller.items(bucket).single.reading?.status.name, 'pending');
+    }
+  });
+
+  testWidgets(
+    'narrow cards can create, check after the budget and retry readings',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final writes = <Map<String, dynamic>>[];
+      var reads = 0;
+      var feedLoads = 0;
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.method == 'POST') {
+            expect(request.url.path, endsWith('/info-flow/reading'));
+            writes.add(jsonDecode(request.body) as Map<String, dynamic>);
+            return _json({
+              'reading': {'status': 'pending', 'mode': 'text'},
+            }, 202);
+          }
+          if (request.url.path.endsWith('/readings')) {
+            expect(request.url.queryParametersAll['id'], ['eligible']);
+            reads++;
+            return _json({
+              'readings': {
+                'eligible': switch (reads) {
+                  13 => {'status': 'failed', 'mode': 'text'},
+                  14 => _ready,
+                  _ => {'status': 'deferred', 'mode': 'text'},
+                },
+              },
+            });
+          }
+          feedLoads++;
+          return _json({
+            'state': 'ready',
+            'items': [
+              _item('eligible', eligible: true),
+              _item('other-platform', eligible: true, platform: 'zhihu'),
+            ],
+          });
+        }),
+      );
+      await tester.pumpWidget(_app(client));
+      await tester.pumpAndSettle();
+      final generate = find.byTooltip('生成阅读版');
+      expect(generate, findsOneWidget);
+      final card = find.text('Card eligible');
+      final position = tester.getRect(card);
+      await tester.tap(generate);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('阅读版生成中，点击查看进度'), findsOneWidget);
+      expect(tester.getRect(card), position);
+      expect(find.byType(ReaderWebView), findsNothing);
+      for (var i = 0; i < 15; i++) {
+        await tester.pump(const Duration(seconds: 30));
+        await tester.pumpAndSettle();
+      }
+      expect(reads, 12);
+      await tester.tap(find.byTooltip('阅读版等待处理，点击查看进度'));
+      await tester.pumpAndSettle();
+      expect(reads, 13);
+      await tester.tap(find.byTooltip('重试生成阅读版'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('阅读版生成中，点击查看进度'));
+      await tester.pumpAndSettle();
+      expect(reads, 14);
+      expect(find.byTooltip('阅读版'), findsOneWidget);
+      expect(tester.getRect(card), position);
+      expect(feedLoads, 1);
+      expect(writes, [
+        {'id': 'eligible'},
+        {'id': 'eligible'},
+      ]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test('retains ready artifacts when applying local feedback', () {
     for (final mode in ['text', 'illustrated']) {
       final item = EditorialItem.fromJson(

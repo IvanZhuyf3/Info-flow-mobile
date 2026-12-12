@@ -20,12 +20,12 @@ canonical part and timestamp. The app keeps its place when you return. When
 you reopen Info Flow, it can resume at the most recent item you viewed or
 opened on a compatible backend.
 
-When a BiliNote reading is ready, its card shows a **阅读版** button in any
-list that contains the card. It opens the reading inside Info Flow using the
-existing backend session over the phone's system network.
-While a list has a pending reading, the app checks its status every
-30 seconds in the foreground, up to 12 times. New readings appear in place
-as they become available.
+For an eligible Bilibili video, use **生成阅读版** in the card's reading slot.
+The status button checks progress on tap, and failed requests can be retried
+there. Once ready, **阅读版** opens the article inside Info Flow with the
+existing backend session. The original video remains accessible from the card.
+The app also checks pending readings every 30 seconds in the foreground, up
+to 12 times. Reading status updates in place across every list.
 
 With the 0.3.6 backend, tap **换一批** to request up to ten recommendations.
 The existing batch remains in place until the first card of a new batch arrives.
@@ -33,6 +33,7 @@ The app then takes you to the start of that batch. More cards can arrive
 without moving your reading position. **历史** shows all issued batches from
 newest to oldest, with **加载更多** for earlier cards. The star adds a card to
 **收藏夹** with twice the weight of a like. Liking the same favorite keeps the total at two. Removing it restores any earlier rating. Ratings and **稍后看** are independent.
+Videos longer than 30 minutes require a manual reading request on the 0.3.8 server. The existing reading slot shows a document with a plus sign when a transcript is available for this request.
 The footer shows how many recommendations the backend has prepared in reserve.
 Older backends retain their existing buttons and lists.
 

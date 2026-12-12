@@ -43,8 +43,8 @@ Info Flow uses the Android application ID `io.infoflow.personal`.
 - When `refill.reserve_ready` is present, the footer shows the reserve count and recommendations enter the feed through manual requests. Foreground checks every minute and on resume reconcile expired cards while preserving feedback edits that are sending or failed. Same-topic date changes preserve the reading position. Successful opens and ratings use a read-only refresh. Older servers retain the edition bootstrap and the legacy refill footer.
 - `lib/widgets/editorial_card.dart` measures each card's slot to fit the original title and summary and the optional reason panel. It also defines the actions and reason chips shared between the feed and watch-later list.
 - Dislike reasons persist in the card's checked button. Saving a reason closes the editor, and opening or closing an existing editor does not write feedback. Keep the session's pre-dislike rating for undo and keep failed writes editable in place.
-- A ready `item.reading` artifact adds a reader button to the shared card. Both lists use `ContentLauncher.openReading` for the authenticated route and record opening against the same editorial item.
-- Pending and deferred readings get a separate, bounded foreground refresh. The controller merges only reading metadata into existing cards from the corresponding GET responses.
+- A ready `item.reading` artifact opens through `ContentLauncher.openReading`. When a Bilibili item advertises `can_create_reading`, the same button starts or retries a reading, or checks its progress. Only opening the ready artifact records a reading action.
+- The controller polls eligible pending or deferred readings by item ID, in groups of up to 30, and merges statuses across all lists. Legacy readings use bounded foreground list refreshes that merge only reading metadata.
 - Run `flutter test test/editorial_feed_test.dart` for swipe, refill, progress, watch-later, connection compatibility, and Android handoff coverage. Windows host tests may require the isolated Dart-only Tailscale setup.
 
 ## Coding Style & Naming Conventions
