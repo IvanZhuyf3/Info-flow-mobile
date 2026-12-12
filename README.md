@@ -11,8 +11,9 @@ Info Flow backend URL, including any reverse proxy prefix. The phone must be
 able to reach the Windows host through its system network (for example, through
 the phone's ZeroTier connection).
 
-Info Flow 0.3.2 opens on **信息流**. Each card starts with the insight, followed
-by the original title, attribution, topic and video length when available.
+Info Flow 0.3.3 opens on **信息流**. Each card starts with the original title,
+followed by the recommendation summary, attribution, topic and video length
+when available. Both the original title and summary wrap in full.
 Tap a card to open the original in its platform app or in an external
 browser. Bilibili links prefer the official Android app and preserve the
 canonical part and timestamp. The app keeps its place when you return. When
@@ -36,11 +37,13 @@ a refresh fails. When the daily review allowance is exhausted, the footer
 shows when fetching is available again.
 The **主题** button opens an optional multi-select of broad topics.
 
-Swipe right to like. Swipe left in either **信息流** or **稍后看** to reveal
-six optional reasons in the same slot for five seconds. Tap a different
-reason to change it, tap it again to clear it, or tap **撤销** to cancel
-the write. The long-press and overflow menus include **已懂，想看进阶** and
-**喜欢且已懂**. Bookmarks are independent of feedback.
+Swipe right to like. Swipe left in either **信息流** or **稍后看** to record
+a dislike and show six optional reasons in the same slot for the current
+browsing session. Tap a reason to add or change it, tap the selected reason
+again to return to a generic dislike, or tap **撤销** to restore the previous
+rating. If a write fails, retry from the same panel. The next session uses
+the backend's recommendation list. The long-press and overflow menus include
+**已懂，想看进阶** and **喜欢且已懂**. Bookmarks are independent of feedback.
 
 The app uses the current backend address and authentication session.
 Earlier Info Flow backends support basic feedback and manual fetching.

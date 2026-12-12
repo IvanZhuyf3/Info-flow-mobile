@@ -12,18 +12,22 @@ class EditorialCardMetrics {
   EditorialCardMetrics(BuildContext context, double width)
     : scaler = MediaQuery.textScalerOf(context),
       direction = Directionality.of(context),
-      insightStyle = Theme.of(context).textTheme.titleMedium!
-          .copyWith(fontWeight: FontWeight.w700, height: 1.28),
-      titleStyle = Theme.of(context).textTheme.bodySmall!.copyWith(
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-        height: 1.25,
+      titleStyle = Theme.of(context).textTheme.titleLarge!.copyWith(
+        fontWeight: FontWeight.w700,
+        height: 1.28,
       ),
-      metaStyle = Theme.of(context).textTheme.labelMedium!
-          .copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-      reasonColumns =
-          width >= 330 && MediaQuery.textScalerOf(context).scale(1) <= 1.3
-          ? 3
-          : 2,
+      summaryStyle = Theme.of(context).textTheme.bodyMedium!.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        height: 1.35,
+      ),
+      metaStyle = Theme.of(context).textTheme.labelMedium!.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+      reasonColumns = switch (MediaQuery.textScalerOf(context).scale(1)) {
+        > 2.5 => 1,
+        <= 1.3 when width >= 330 => 3,
+        _ => 2,
+      },
       withImage =
           width >= 385 && MediaQuery.textScalerOf(context).scale(1) <= 1.3,
       _width = width;
@@ -35,53 +39,51 @@ class EditorialCardMetrics {
   static const imageGap = 10.0;
   final TextScaler scaler;
   final TextDirection direction;
-  final TextStyle insightStyle;
   final TextStyle titleStyle;
+  final TextStyle summaryStyle;
   final TextStyle metaStyle;
   final int reasonColumns;
   final bool withImage;
   final double _width;
 
-  double get reasonHeight => math.max(44, scaler.scale(14) + 22);
-  double get pendingHeaderHeight => math.max(48, scaler.scale(16) + 25);
+  late final double reasonHeight = _reasonHeight();
+
+  double _reasonHeight() {
+    final labelWidth = (_width - 24) / reasonColumns - 24;
+    final labelHeight = DislikeReason.values
+        .map((reason) => _measure(reason.label, metaStyle, labelWidth))
+        .reduce(math.max);
+    return math.max(44, labelHeight + 26);
+  }
+
+  double get reasonHeaderHeight => math.max(48, scaler.scale(14) * 2.5 + 16);
   double get toolbarHeight => math.max(48, scaler.scale(12) + 16);
 
-  double height(Iterable<EditorialItem> items) {
-    final rows = (DislikeReason.values.length / reasonColumns).ceil();
-    final panelHeight = 2 * 10 + pendingHeaderHeight + rows * reasonHeight;
-    var cardHeight = panelHeight;
-    for (final item in items) {
-      final hasImage = withImage && item.imageUrl.isNotEmpty;
-      final contentWidth =
-          _width -
-          2 * horizontalPadding -
-          (hasImage ? imageWidth + imageGap : 0);
-      final contentHeight =
-          _measure(
-            item.summary.isEmpty ? _title(item) : item.summary,
-            insightStyle,
-            contentWidth,
-          ) +
-          (item.summary.isEmpty
-              ? 0
-              : 5 +
-                    _measure(
-                      _title(item),
-                      titleStyle,
-                      contentWidth,
-                      maxLines: 2,
-                    )) +
-          5 +
-          _measure('测', metaStyle, contentWidth, maxLines: 1);
-      cardHeight = math.max(
-        cardHeight,
-        topPadding +
-            math.max(hasImage ? 60 : 0, contentHeight) +
-            toolbarHeight +
-            bottomPadding,
-      );
-    }
-    return cardHeight.ceilToDouble();
+  late final double _panelHeight =
+      2 * 10 +
+      reasonHeaderHeight +
+      (DislikeReason.values.length / reasonColumns).ceil() * reasonHeight;
+
+  double height(EditorialItem item) {
+    final hasImage = withImage && item.imageUrl.isNotEmpty;
+    final contentWidth =
+        _width - 2 * horizontalPadding - (hasImage ? imageWidth + imageGap : 0);
+    final contentHeight =
+        _measure(_title(item), titleStyle, contentWidth) +
+        (item.summary.isEmpty
+            ? 0
+            : 5 + _measure(item.summary, summaryStyle, contentWidth)) +
+        5 +
+        _measure('测', metaStyle, contentWidth, maxLines: 1);
+    return math
+        .max(
+          _panelHeight,
+          topPadding +
+              math.max(hasImage ? 60 : 0, contentHeight) +
+              toolbarHeight +
+              bottomPadding,
+        )
+        .ceilToDouble();
   }
 
   double _measure(
@@ -119,16 +121,18 @@ class EditorialDislikeCard extends StatelessWidget {
   const EditorialDislikeCard({
     super.key,
     required this.metrics,
-    required this.remaining,
     required this.selected,
+    required this.undoing,
+    required this.retry,
     required this.undo,
     required this.choose,
   });
 
   final EditorialCardMetrics metrics;
-  final int remaining;
   final DislikeReason? selected;
-  final VoidCallback? undo;
+  final bool undoing;
+  final VoidCallback? retry;
+  final VoidCallback undo;
   final ValueChanged<DislikeReason> choose;
 
   @override
@@ -141,70 +145,70 @@ class EditorialDislikeCard extends StatelessWidget {
       color: colors.surfaceContainerLow,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: undo == null
-            ? Center(child: Text('正在提交不喜欢…', style: theme.textTheme.labelLarge))
-            : Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(
+              height: metrics.reasonHeaderHeight,
+              child: Row(
                 children: [
-                  SizedBox(
-                    height: metrics.pendingHeaderHeight,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '原因可选 · ${remaining}s',
+                  Expanded(
+                    child: retry == null
+                        ? Text(
+                            undoing ? '正在撤销…' : '原因可选',
                             style: theme.textTheme.labelLarge,
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: undo,
-                          icon: const Icon(Icons.undo, size: 18),
-                          label: const Text('撤销'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  for (
-                    var start = 0;
-                    start < reasons.length;
-                    start += metrics.reasonColumns
-                  )
-                    SizedBox(
-                      height: metrics.reasonHeight,
-                      child: Row(
-                        children: [
-                          for (final reason
-                              in reasons
-                                  .skip(start)
-                                  .take(metrics.reasonColumns))
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 3,
-                                ),
-                                child: ChoiceChip(
-                                  showCheckmark: false,
-                                  selected: reason == selected,
-                                  onSelected: (_) => choose(reason),
-                                  label: Text(
-                                    reason.label,
-                                    textAlign: TextAlign.center,
-                                  ),
-                                  labelStyle: theme.textTheme.labelMedium,
-                                  labelPadding: EdgeInsets.zero,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                  ),
-                                  materialTapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                              ),
+                          )
+                        : Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: TextButton(
+                              onPressed: retry,
+                              child: Text(undoing ? '撤销失败，重试' : '保存失败，重试'),
                             ),
-                        ],
-                      ),
-                    ),
+                          ),
+                  ),
+                  TextButton.icon(
+                    onPressed: undoing ? null : undo,
+                    icon: const Icon(Icons.undo, size: 18),
+                    label: const Text('撤销'),
+                  ),
                 ],
               ),
+            ),
+            for (
+              var start = 0;
+              start < reasons.length;
+              start += metrics.reasonColumns
+            )
+              SizedBox(
+                height: metrics.reasonHeight,
+                child: Row(
+                  children: [
+                    for (final reason
+                        in reasons.skip(start).take(metrics.reasonColumns))
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: ChoiceChip(
+                            showCheckmark: false,
+                            selected: reason == selected,
+                            onSelected: undoing ? null : (_) => choose(reason),
+                            label: Text(
+                              reason.label,
+                              textAlign: TextAlign.center,
+                            ),
+                            labelStyle: theme.textTheme.labelMedium,
+                            labelPadding: EdgeInsets.zero,
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -321,18 +325,10 @@ class EditorialCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            item.summary.isEmpty ? _title(item) : item.summary,
-                            style: metrics.insightStyle,
-                          ),
+                          Text(_title(item), style: metrics.titleStyle),
                           if (item.summary.isNotEmpty) ...[
                             const SizedBox(height: 5),
-                            Text(
-                              _title(item),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: metrics.titleStyle,
-                            ),
+                            Text(item.summary, style: metrics.summaryStyle),
                           ],
                           const SizedBox(height: 5),
                           Row(

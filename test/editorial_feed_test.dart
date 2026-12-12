@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -140,7 +141,7 @@ void main() {
     expect(find.text('重试'), findsOneWidget);
   });
 
-  testWidgets('horizontal swipes preserve slots and defer feedback', (
+  testWidgets('horizontal swipes save immediately and preserve slots', (
     tester,
   ) async {
     final events = <Map<String, dynamic>>[];
@@ -157,7 +158,9 @@ void main() {
         }
         final event = jsonDecode(request.body) as Map<String, dynamic>;
         events.add(event);
-        if (event['id'] == 'b' && event['action'] == 'dislike') {
+        if (event['id'] == 'b' &&
+            event['action'] == 'dislike' &&
+            events.where((event) => event['id'] == 'b').length == 1) {
           return fail.future;
         }
         return _json({'ok': true});
@@ -177,40 +180,42 @@ void main() {
 
     await tester.drag(find.text('Card a'), const Offset(-430, 0));
     await tester.pumpAndSettle();
-    expect(events, isEmpty);
+    expect(events.single, {'id': 'a', 'action': 'dislike'});
+    expect(find.text('原因可选'), findsOneWidget);
     expect(tester.getRect(c), original);
     await tester.tap(find.text('撤销'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 6));
-    expect(events, isEmpty);
+    expect(events.last, {'id': 'a', 'action': 'clear'});
     expect(a, findsOneWidget);
     expect(tester.getRect(c), original);
 
     await tester.drag(find.text('Card a'), const Offset(430, 0));
     await tester.pumpAndSettle();
-    expect(events.single, {'id': 'a', 'action': 'like'});
+    expect(events.last, {'id': 'a', 'action': 'like'});
     expect(find.byTooltip('已喜欢'), findsOneWidget);
     expect(tester.getRect(c), original);
 
     await tester.drag(find.text('Card b'), const Offset(-430, 0));
     await tester.pumpAndSettle();
-    expect(events.length, 1);
-    await tester.pump(const Duration(seconds: 5));
     expect(events.last, {'id': 'b', 'action': 'dislike'});
-    expect(find.text('正在提交不喜欢…'), findsOneWidget);
+    expect(find.text('原因可选'), findsOneWidget);
+    expect(find.text('撤销'), findsOneWidget);
     expect(tester.getRect(c), original);
     fail.complete(_json({'ok': false}, 500));
     await tester.pumpAndSettle();
-    expect(find.text('不喜欢提交失败，已恢复这条内容。'), findsOneWidget);
+    await tester.tap(find.text('保存失败，重试'));
+    await tester.pumpAndSettle();
+    expect(events.last, {'id': 'b', 'action': 'dislike'});
+    expect(find.text('原因可选'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 2));
+    expect(find.text('原因可选'), findsOneWidget);
     expect(b, findsOneWidget);
     expect(tester.getRect(c), original);
   });
 
-  testWidgets('several pending items and saved content are independent', (
-    tester,
-  ) async {
+  test('several edited items and saved content are independent', () async {
     final events = <Map<String, dynamic>>[];
-    var time = DateTime(2026);
     final client = ApiClient(
       directClientFactory: () => MockClient((request) async {
         if (request.method == 'GET') {
@@ -223,28 +228,24 @@ void main() {
         return _json({'ok': true});
       }),
     );
-    final feed = EditorialFeedController(
-      EditorialFeedApi(client),
-      now: () => time,
-    );
+    final feed = EditorialFeedController(EditorialFeedApi(client));
     addTearDown(feed.dispose);
     await feed.load(EditorialBucket.feed);
     await feed.toggleSaved(feed.items(EditorialBucket.feed).first);
-    feed.dislike('a');
-    feed.dislike('b');
-    feed.undo('b');
-
-    time = time.add(const Duration(seconds: 6));
-    feed.settleExpiredDislikes();
-    feed.settleExpiredDislikes();
-    await tester.pump();
+    await feed.dislike('a');
+    await feed.dislike('b');
+    await feed.undo('b');
 
     expect(events, [
       {'id': 'a', 'action': 'save'},
       {'id': 'a', 'action': 'dislike'},
+      {'id': 'b', 'action': 'dislike'},
+      {'id': 'b', 'action': 'clear'},
     ]);
-    expect(feed.items(EditorialBucket.feed).map((item) => item.id), ['b']);
+    expect(feed.items(EditorialBucket.feed).map((item) => item.id), ['a', 'b']);
     expect(feed.items(EditorialBucket.later).single.id, 'a');
+    expect(feed.pending('a'), isTrue);
+    expect(feed.pending('b'), isFalse);
   });
 
   test(
@@ -297,6 +298,245 @@ Map<String, dynamic> _edition(
 };
 
 void personalEditionTests() {
+  test(
+    'rapid reason edits and undo serialize against the original rating',
+    () async {
+      final events = <Map<String, dynamic>>[];
+      final responses = List.generate(3, (_) => Completer<http.Response>());
+      final received = List.generate(3, (_) => Completer<void>());
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.method == 'GET') {
+            return _json(
+              _edition([
+                {..._item('a'), 'liked': true},
+              ]),
+            );
+          }
+          final index = events.length;
+          events.add(jsonDecode(request.body) as Map<String, dynamic>);
+          received[index].complete();
+          return responses[index].future;
+        }),
+      );
+      final feed = EditorialFeedController(EditorialFeedApi(client));
+      addTearDown(feed.dispose);
+      await feed.load(EditorialBucket.feed);
+      final write = feed.dislike('a');
+      await received[0].future;
+      await feed.selectReason('a', DislikeReason.quality);
+      await feed.selectReason('a', DislikeReason.duplicate);
+      await feed.selectReason('a', DislikeReason.known);
+      expect(events.single, {'id': 'a', 'action': 'dislike'});
+      responses[0].complete(_json({'ok': true}));
+      await received[1].future;
+      expect(events.last, {
+        'id': 'a',
+        'action': 'like_known',
+        'reason': 'known',
+      });
+      await feed.undo('a');
+      expect(feed.undoingDislike('a'), isTrue);
+      expect(events, hasLength(2));
+      responses[1].complete(_json({'ok': false}, 500));
+      await received[2].future;
+      expect(events.last, {'id': 'a', 'action': 'like'});
+      responses[2].complete(_json({'ok': true}));
+      await write;
+      expect(feed.pending('a'), isFalse);
+      final item = feed.items(EditorialBucket.feed).single;
+      expect((item.liked, item.known, item.disliked), (true, false, false));
+    },
+  );
+
+  test(
+    'undo restores known, combined and previously disliked ratings',
+    () async {
+      final restore = <Map<String, dynamic>>[];
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.method == 'GET') {
+            return _json(
+              _edition([
+                {..._item('known'), 'known': true},
+                {
+                  ..._item('both'),
+                  'liked': true,
+                  'known': true,
+                  'reason': 'known',
+                },
+                {..._item('disliked'), 'disliked': true, 'reason': 'quality'},
+              ]),
+            );
+          }
+          restore.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return _json({'ok': true});
+        }),
+      );
+      final feed = EditorialFeedController(EditorialFeedApi(client));
+      addTearDown(feed.dispose);
+      await feed.load(EditorialBucket.later);
+      for (final item in feed.items(EditorialBucket.later)) {
+        await feed.dislike(item.id);
+        await feed.undo(item.id);
+      }
+      expect(restore, [
+        {'id': 'known', 'action': 'dislike'},
+        {'id': 'known', 'action': 'known'},
+        {'id': 'both', 'action': 'dislike'},
+        {'id': 'both', 'action': 'like_known', 'reason': 'known'},
+        {'id': 'disliked', 'action': 'dislike'},
+        {'id': 'disliked', 'action': 'dislike', 'reason': 'quality'},
+      ]);
+      expect(
+        feed.items(EditorialBucket.later).every((item) => item.saved),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets('reason panel survives polling, lifecycle and both tabs', (
+    tester,
+  ) async {
+    final events = <Map<String, dynamic>>[];
+    var disliked = false;
+    var feedLoads = 0;
+    var laterLoads = 0;
+    final client = ApiClient(
+      directClientFactory: () => MockClient((request) async {
+        if (request.method == 'POST') {
+          final event = jsonDecode(request.body) as Map<String, dynamic>;
+          if (event['action'] == 'dislike') {
+            disliked = true;
+            events.add(event);
+          }
+          return _json({'ok': true});
+        }
+        final later = request.url.queryParameters['bucket'] == 'later';
+        if (later) {
+          laterLoads++;
+          return _json(_edition([_item('a')]));
+        }
+        feedLoads++;
+        return _json(
+          _edition([
+            if (!disliked) _item('a'),
+            _item('b'),
+            if (feedLoads > 1)
+              {
+                ..._item('c'),
+                'title': List.filled(40, 'Long original title').join(' '),
+              },
+          ], state: 'refilling'),
+        );
+      }),
+    );
+    final app = Provider.value(
+      value: client,
+      child: const MaterialApp(home: EditorialHomeView()),
+    );
+    await tester.pumpWidget(app);
+    await tester.pumpAndSettle();
+    final a = find.byKey(const ValueKey('a'));
+    final b = find.byKey(const ValueKey('b'));
+    final initialA = tester.getRect(a);
+    final initialB = tester.getRect(b);
+    await tester.tap(find.byTooltip('更多操作').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('不喜欢'));
+    await tester.pumpAndSettle();
+    expect(events.single, {'id': 'a', 'action': 'dislike'});
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(minutes: 2));
+    expect(feedLoads, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(feedLoads, 2);
+    expect(find.text('原因可选'), findsOneWidget);
+    expect(tester.getRect(a), initialA);
+    expect(tester.getRect(b), initialB);
+
+    await tester.tap(find.text('稍后看'));
+    await tester.pumpAndSettle();
+    expect(laterLoads, 1);
+    expect(find.text('原因可选'), findsOneWidget);
+    await tester.tap(find.text('内容重复'));
+    await tester.pumpAndSettle();
+    expect(events.last, {
+      'id': 'a',
+      'action': 'dislike',
+      'reason': 'duplicate',
+    });
+    await tester.tap(find.text('信息流'));
+    await tester.pumpAndSettle();
+    final selected = find.widgetWithText(ChoiceChip, '内容重复');
+    expect(tester.widget<ChoiceChip>(selected).selected, isTrue);
+    expect(tester.getRect(a), initialA);
+    expect(tester.getRect(b), initialB);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(app);
+    await tester.pumpAndSettle();
+    expect(a, findsNothing);
+    expect(b, findsOneWidget);
+    await tester.tap(find.text('稍后看'));
+    await tester.pumpAndSettle();
+    expect(a, findsOneWidget);
+    expect(find.byTooltip('移出稍后看'), findsOneWidget);
+  });
+
+  testWidgets('long title and summary stay visible at large text scale', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const title = '为什么增加样本规模之前要先确定合适的抽样窗口？研究结果对后续实验有什么具体影响？';
+    const summary = '作者用六组对照研究追踪这些差异，最后发现改变抽样窗口比增加样本更有效。研究同时讨论了这项结论的适用条件。';
+    final client = ApiClient(
+      directClientFactory: () => MockClient(
+        (_) async => _json(
+          _edition([
+            {..._item('a'), 'title': title, 'summary': summary},
+          ]),
+        ),
+      ),
+    );
+    await tester.pumpWidget(
+      Provider.value(
+        value: client,
+        child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: const EditorialHomeView(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('a'));
+    for (final value in [title, summary]) {
+      final text = find.text(value);
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: text, matching: find.byType(RichText)),
+      );
+      expect(paragraph.didExceedMaxLines, isFalse);
+      expect(
+        tester.getBottomRight(text).dy,
+        lessThan(tester.getBottomRight(card).dy),
+      );
+    }
+    await tester.drag(find.text(title), const Offset(-150, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChoiceChip), findsNWidgets(6));
+    expect(tester.takeException(), isNull);
+  });
+
   test(
     'modern pages reconcile remote edits without dropping in-flight writes',
     () async {
@@ -379,16 +619,19 @@ void personalEditionTests() {
   );
 
   testWidgets(
-    'narrow cards show full insight and keep their slot during editing',
+    'narrow cards show the original title first and keep the editing slot',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(320, 700));
       addTearDown(() => tester.binding.setSurfaceSize(null));
+      const title = '为什么增加样本规模之前要先确定合适的抽样窗口？';
       const insight =
           '数据表明，连续三天只看同一个来源会错过关键差异。作者用六组对照研究追踪这些差异，最后发现改变抽样窗口比增加样本更有效。';
       final events = <Map<String, dynamic>>[];
       final items = [
         {
           ..._item('a'),
+          'title': title,
+          'platform': 'zhihu',
           'summary': insight,
           'duration': 93,
           'topic': '光谱',
@@ -423,20 +666,29 @@ void personalEditionTests() {
       await tester.pumpAndSettle();
       final slot = find.byKey(const ValueKey('a'));
       final next = find.byKey(const ValueKey('b'));
+      final slotBefore = tester.getRect(slot);
       final nextBefore = tester.getRect(next);
-      expect(tester.widget<Text>(find.text(insight)).maxLines, isNull);
+      final titleText = tester.widget<Text>(find.text(title));
+      final insightText = tester.widget<Text>(find.text(insight));
+      expect(titleText.maxLines, isNull);
+      expect(insightText.maxLines, isNull);
+      expect(titleText.style!.fontWeight, FontWeight.w700);
       expect(
-        tester.getTopLeft(find.text(insight)).dy,
-        lessThan(tester.getTopLeft(find.text('Card a')).dy),
+        titleText.style!.fontSize,
+        greaterThan(insightText.style!.fontSize!),
+      );
+      expect(
+        tester.getTopLeft(find.text(title)).dy,
+        lessThan(tester.getTopLeft(find.text(insight)).dy),
       );
       expect(find.text('1 分 33 秒'), findsOneWidget);
-      expect(tester.getSize(slot).height, tester.getSize(next).height);
       expect(tester.takeException(), isNull);
 
       await tester.drag(find.text(insight), const Offset(-150, 0));
       await tester.pumpAndSettle();
       expect(find.byType(ChoiceChip), findsNWidgets(6));
-      expect(find.text('原因可选 · 5s'), findsOneWidget);
+      expect(find.text('原因可选'), findsOneWidget);
+      expect(tester.getRect(slot), slotBefore);
       expect(tester.getRect(next), nextBefore);
       await tester.tap(find.text('不感兴趣'));
       await tester.pump();
@@ -454,11 +706,27 @@ void personalEditionTests() {
             .selected,
         isTrue,
       );
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('原因可选 · 4s'), findsOneWidget);
+      await tester.pump(const Duration(minutes: 2));
+      expect(find.text('原因可选'), findsOneWidget);
+      await tester.tap(find.text('质量低下'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '质量低下'))
+            .selected,
+        isFalse,
+      );
       await tester.tap(find.text('撤销'));
-      await tester.pump(const Duration(seconds: 5));
-      expect(events.where((event) => event['action'] == 'dislike'), isEmpty);
+      await tester.pumpAndSettle();
+      expect(events.where((event) => event['action'] == 'dislike'), [
+        {'id': 'a', 'action': 'dislike'},
+        {'id': 'a', 'action': 'dislike', 'reason': 'uninterested'},
+        {'id': 'a', 'action': 'dislike', 'reason': 'quality'},
+        {'id': 'a', 'action': 'dislike'},
+      ]);
+      expect(events.where((event) => event['action'] == 'clear'), [
+        {'id': 'a', 'action': 'clear'},
+      ]);
       expect(tester.getRect(next), nextBefore);
 
       await tester.tap(find.text('稍后看'));
@@ -468,11 +736,11 @@ void personalEditionTests() {
       await tester.tap(find.text('内容重复'));
       await tester.pump();
       await tester.tap(find.text('已经知道'));
-      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      expect(events.where((event) => event['action'] == 'dislike'), [
-        {'id': 'a', 'action': 'dislike', 'reason': 'known'},
-      ]);
+      expect(events.last, {'id': 'a', 'action': 'dislike', 'reason': 'known'});
+      expect(find.text('原因可选'), findsOneWidget);
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
       expect(find.text(insight), findsOneWidget);
       expect(find.byTooltip('移出稍后看'), findsOneWidget);
 

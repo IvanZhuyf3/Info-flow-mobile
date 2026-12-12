@@ -13,6 +13,8 @@ import '../services/content_launcher.dart';
 import '../widgets/editorial_card.dart';
 import 'settings_view.dart';
 
+typedef _CardSlot = ({String id, double leading, double extent});
+
 class EditorialHomeView extends StatefulWidget {
   const EditorialHomeView({super.key});
 
@@ -31,7 +33,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   late EditorialFeedController _feed;
   final _feedScroll = ScrollController();
   final _laterScroll = ScrollController();
-  final _lists = <EditorialBucket, (List<EditorialItem>, double)>{};
+  final _lists = <EditorialBucket, List<_CardSlot>>{};
   final _resizedOffsets = <EditorialBucket, double>{};
   final _resumed = <EditorialBucket>{};
   final _lastAnchor = <EditorialBucket, String>{};
@@ -110,7 +112,6 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     if (_foreground) {
-      _feed.settleExpiredDislikes();
       _checkDayOnReturn();
       _schedulePoll();
       _scheduleSeen();
@@ -260,19 +261,19 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
           !_resumed.contains(bucket) &&
           scroll.hasClients &&
           list != null &&
-          list.$1.isNotEmpty) {
-        final index = list.$1.indexWhere(
-          (item) => item.id == _feed.resumeIds[bucket],
+          list.isNotEmpty) {
+        final index = list.indexWhere(
+          (slot) => slot.id == _feed.resumeIds[bucket],
         );
         _resumed.add(bucket);
         if (index >= 0) {
+          final slot = list[index];
           final position = scroll.position;
           final centered =
-              _listTop +
-              index * list.$2 +
-              (list.$2 - editorialCardGap - position.viewportDimension) / 2;
+              slot.leading +
+              (slot.extent - editorialCardGap - position.viewportDimension) / 2;
           scroll.jumpTo(centered.clamp(0.0, position.maxScrollExtent));
-          _lastAnchor[bucket] = _visibleAnchor(bucket) ?? list.$1[index].id;
+          _lastAnchor[bucket] = _visibleAnchor(bucket) ?? slot.id;
         } else if (scroll.offset != 0 && _feed.supportsEditions) {
           scroll.jumpTo(0);
         }
@@ -284,29 +285,27 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   String? _visibleAnchor(EditorialBucket bucket) {
     final scroll = _scrollFor(bucket);
     final list = _lists[bucket];
-    if (list == null || list.$1.isEmpty || !scroll.hasClients) return null;
-    final (items, extent) = list;
+    if (list == null || list.isEmpty || !scroll.hasClients) return null;
     final position = scroll.position;
     final top = position.pixels;
     final bottom = top + position.viewportDimension;
     final center = (top + bottom) / 2;
-    final first = math.max(0, ((top - _listTop) / extent).floor());
     String? anchor;
     var distance = double.infinity;
-    for (var index = first; index < items.length; index++) {
-      final leading = _listTop + index * extent;
+    for (final slot in list) {
+      final leading = slot.leading;
       if (leading >= bottom) break;
-      final trailing = leading + extent - editorialCardGap;
+      final trailing = leading + slot.extent - editorialCardGap;
       final visible = math.min(bottom, trailing) - math.max(top, leading);
       if (visible <
               math.min(trailing - leading, position.viewportDimension) * 0.55 ||
-          _feed.pending(items[index].id)) {
+          _feed.pending(slot.id)) {
         continue;
       }
       final nextDistance = ((leading + trailing) / 2 - center).abs();
       if (nextDistance < distance) {
         distance = nextDistance;
-        anchor = items[index].id;
+        anchor = slot.id;
       }
     }
     return anchor;
@@ -569,8 +568,14 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
               context,
               constraints.maxWidth - 2 * side,
             );
-            final extent = metrics.height(items) + editorialCardGap;
-            _rememberLayout(bucket, items, extent);
+            final slots = <_CardSlot>[];
+            var leading = _listTop;
+            for (final item in items) {
+              final extent = metrics.height(item) + editorialCardGap;
+              slots.add((id: item.id, leading: leading, extent: extent));
+              leading += extent;
+            }
+            _rememberLayout(bucket, slots, indexes);
             _scheduleAfterLayout();
             return CustomScrollView(
               key: PageStorageKey(bucket),
@@ -578,8 +583,9 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(side, _listTop, side, 0),
-                  sliver: SliverFixedExtentList(
-                    itemExtent: extent,
+                  sliver: SliverVariedExtentList(
+                    itemExtentBuilder: (index, _) =>
+                        index < slots.length ? slots[index].extent : null,
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
                         final item = items[index];
@@ -593,11 +599,12 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                           child: _feed.pending(item.id)
                               ? EditorialDislikeCard(
                                   metrics: metrics,
-                                  remaining: _feed.pendingSeconds(item.id) ?? 0,
-                                  selected: _feed.pendingReason(item.id),
-                                  undo: _feed.canUndo(item.id)
-                                      ? () => _feed.undo(item.id)
+                                  selected: _feed.dislikeReason(item.id),
+                                  undoing: _feed.undoingDislike(item.id),
+                                  retry: _feed.failedDislike(item.id)
+                                      ? () => _feed.retryDislike(item.id)
                                       : null,
+                                  undo: () => _feed.undo(item.id),
                                   choose: (reason) =>
                                       _feed.selectReason(item.id, reason),
                                 )
@@ -628,7 +635,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                           item.id,
                                           EditorialAction.known,
                                         ),
-                                  likeKnown: rating || !_feed.supportsEditions
+                                  likeKnown:
+                                      rating || !_feed.supportsRatingReasons
                                       ? null
                                       : () => _feed.rate(
                                           item.id,
@@ -655,28 +663,30 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
 
   void _rememberLayout(
     EditorialBucket bucket,
-    List<EditorialItem> items,
-    double extent,
+    List<_CardSlot> slots,
+    Map<String, int> indexes,
   ) {
     final previous = _lists[bucket];
-    _lists[bucket] = (items, extent);
+    _lists[bucket] = slots;
     final scroll = _scrollFor(bucket);
     if (previous == null ||
-        previous.$1.isEmpty ||
+        previous.isEmpty ||
         !scroll.hasClients ||
         scroll.offset <= _listTop) {
       return;
     }
-    final offset = scroll.offset - _listTop;
-    final oldIndex = (offset / previous.$2).floor();
-    if (oldIndex >= previous.$1.length) return;
-    final anchorId = previous.$1[oldIndex].id;
-    final newIndex = items.indexWhere((item) => item.id == anchorId);
-    if (newIndex < 0 || (newIndex == oldIndex && previous.$2 == extent)) return;
-    _resizedOffsets[bucket] =
-        _listTop +
-        newIndex * extent +
-        (offset - oldIndex * previous.$2).clamp(0.0, extent);
+    final offset = scroll.offset;
+    final oldIndex = previous.indexWhere(
+      (slot) => slot.leading + slot.extent > offset,
+    );
+    if (oldIndex < 0) return;
+    final anchor = previous[oldIndex];
+    final newIndex = indexes[anchor.id];
+    if (newIndex == null) return;
+    final slot = slots[newIndex];
+    final nextOffset =
+        slot.leading + (offset - anchor.leading).clamp(0.0, slot.extent);
+    if (nextOffset != offset) _resizedOffsets[bucket] = nextOffset;
   }
 
   Widget _end(EditorialBucket bucket, bool empty) {
