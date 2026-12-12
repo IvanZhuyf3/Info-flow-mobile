@@ -57,6 +57,8 @@ class EditorialRefill {
   const EditorialRefill({
     required this.phase,
     this.canRefill = false,
+    this.reserveReady,
+    this.unlimitedReviews = false,
     required this.pendingTranscripts,
     required this.reviewsRemaining,
     required this.retryAfterSeconds,
@@ -68,29 +70,37 @@ class EditorialRefill {
     if (value is! Map<String, dynamic>) return null;
     final phase = EditorialRefillPhase.values.asNameMap()[value['phase']];
     if (phase == null) return null;
-    int count(String key) {
+    int? count(String key) {
       final number = value[key];
-      return number is int && number > 0 ? number : 0;
+      return number is int && number >= 0 ? number : null;
     }
 
     return EditorialRefill(
       phase: phase,
       canRefill: value['can_refill'] == true,
-      pendingTranscripts: count('pending_transcripts'),
+      reserveReady: count('reserve_ready'),
+      pendingTranscripts: count('pending_transcripts') ?? 0,
       reviewsRemaining: count('reviews_remaining'),
-      retryAfterSeconds: count('retry_after_seconds'),
-      added: count('added'),
-      target: count('target'),
+      retryAfterSeconds: count('retry_after_seconds') ?? 0,
+      added: count('added') ?? 0,
+      target: count('target') ?? 0,
+      unlimitedReviews:
+          value.containsKey('reviews_remaining') &&
+          value['reviews_remaining'] == null,
     );
   }
 
   final EditorialRefillPhase phase;
   final bool canRefill;
+  final int? reserveReady;
   final int pendingTranscripts;
-  final int reviewsRemaining;
+  final int? reviewsRemaining;
+  final bool unlimitedReviews;
   final int retryAfterSeconds;
   final int added;
   final int target;
+
+  bool get supportsReserve => reserveReady != null;
 }
 
 class EditorialItem {
@@ -203,6 +213,7 @@ class EditorialPage {
     required this.resumeId,
     required this.topics,
     required this.selectedTopics,
+    this.hasMore = false,
     this.refill,
   });
 
@@ -212,6 +223,7 @@ class EditorialPage {
   final String? resumeId;
   final List<String>? topics;
   final List<String>? selectedTopics;
+  final bool hasMore;
   final EditorialRefill? refill;
 }
 
@@ -263,6 +275,7 @@ class EditorialFeedApi {
       resumeId: nonempty(json['resume_id']),
       topics: strings(json['topics']),
       selectedTopics: strings(json['selected_topics']),
+      hasMore: json['has_more'] == true,
       refill: refill,
     );
   }
@@ -388,6 +401,8 @@ class EditorialFeedController extends ChangeNotifier {
   List<String> selectedTopics = const [];
   String? _notice;
   bool _refilling = false;
+  bool _feedRefreshPending = false;
+  bool _reconcileFeedPending = false;
   bool _changingTopics = false;
   bool _supportsRatingReasons = false;
   String? _cursor;
@@ -474,14 +489,20 @@ class EditorialFeedController extends ChangeNotifier {
       refill?.phase == EditorialRefillPhase.transcribing &&
       refill?.canRefill == true &&
       refillCooldown == Duration.zero;
+  bool get supportsReserve => refill?.supportsReserve == true;
+  bool get feedRefreshPending => _feedRefreshPending;
+  bool get reconcileFeedPending => _reconcileFeedPending;
   bool get refilling => _refilling || waitingForRefill;
   bool get canStartDailyRefill =>
       supportsEditions &&
+      !supportsReserve &&
       _feed.isEmpty &&
       (refill?.phase == EditorialRefillPhase.idle ||
           (refill == null && status == EditorialFeedStatus.idle)) &&
       refillCooldown == Duration.zero;
-  bool get quotaReached => refill?.phase == EditorialRefillPhase.quota;
+  bool get quotaReached =>
+      refill?.phase == EditorialRefillPhase.quota &&
+      refill?.unlimitedReviews != true;
   Duration get refillCooldown {
     final remaining = _refillRetryAt?.difference(_now());
     return remaining == null || remaining.isNegative
@@ -500,15 +521,47 @@ class EditorialFeedController extends ChangeNotifier {
     return result;
   }
 
+  void queueFeedRefresh({bool reconcileExpired = false}) {
+    if (_disposed || !supportsReserve) return;
+    if (reconcileExpired) {
+      if (_reconcileFeedPending) return;
+      _reconcileFeedPending = true;
+    } else {
+      if (_feedRefreshPending) return;
+      _feedRefreshPending = true;
+    }
+    notifyListeners();
+  }
+
+  Future<void> refreshFeed() async {
+    if ((!_feedRefreshPending && !_reconcileFeedPending) ||
+        _disposed ||
+        loading(EditorialBucket.feed)) {
+      return;
+    }
+    final reconcileExpired = _reconcileFeedPending;
+    _feedRefreshPending = false;
+    _reconcileFeedPending = false;
+    await load(
+      EditorialBucket.feed,
+      checkingProgress: true,
+      reconcileExpired: reconcileExpired,
+    );
+  }
+
   Future<int?> load(
     EditorialBucket bucket, {
     bool checkingProgress = false,
+    bool reconcileExpired = false,
   }) async {
     if (_disposed || !_loading.add(bucket)) return null;
     final requestRevision = _feedbackRevision;
     notifyListeners();
     try {
-      final after = bucket == EditorialBucket.feed && !supportsEditions
+      final after =
+          bucket == EditorialBucket.feed &&
+              !supportsEditions &&
+              !supportsReserve
           ? _cursor
           : null;
       final page = await _api.load(
@@ -543,6 +596,7 @@ class EditorialFeedController extends ChangeNotifier {
       }
       if (bucket == EditorialBucket.feed) {
         final wasWaiting = waitingForRefill;
+        final hadReserve = supportsReserve;
         status = page.status;
         refill = page.refill;
         final retryAfterSeconds = refill?.retryAfterSeconds ?? 0;
@@ -551,11 +605,16 @@ class EditorialFeedController extends ChangeNotifier {
             : null;
         if (page.edition != null) {
           final nextSelectedTopics = page.selectedTopics ?? selectedTopics;
+          final sameTopics = supportsReserve
+              ? setEquals(selectedTopics.toSet(), nextSelectedTopics.toSet())
+              : listEquals(selectedTopics, nextSelectedTopics);
           final scopeChanged =
-              edition != page.edition ||
-              !listEquals(selectedTopics, nextSelectedTopics);
+              hadReserve != supportsReserve ||
+              (!supportsReserve && edition != page.edition) ||
+              !sameTopics;
           final keepItems =
               checkingProgress ||
+              supportsReserve ||
               wasWaiting ||
               waitingForRefill ||
               page.items.isEmpty ||
@@ -569,6 +628,18 @@ class EditorialFeedController extends ChangeNotifier {
           selectedTopics = nextSelectedTopics;
         }
         if (page.items.isNotEmpty) _cursor = page.items.last.id;
+        if (reconcileExpired && supportsReserve && !page.hasMore) {
+          final available = page.items.map((item) => item.id).toSet();
+          _feed.removeWhere((id, _) {
+            final edit = _dislikes[id];
+            return !available.contains(id) &&
+                edit?.sending != true &&
+                edit?.failed != true &&
+                !rating(id) &&
+                !saving(id);
+          });
+          if (page.items.isEmpty) _cursor = null;
+        }
         for (final item in page.items) {
           if (!preserve(_lastRatingRevision[item.id]) ||
               !_removed.contains(item.id)) {
@@ -776,6 +847,7 @@ class EditorialFeedController extends ChangeNotifier {
         // Finish the current request before sending the latest edit for this item.
         if ((action, reason) != entry.desired) continue;
         if (entry.undoing) _dislikes.remove(id);
+        queueFeedRefresh();
         return;
       }
     } finally {
@@ -834,12 +906,13 @@ class EditorialFeedController extends ChangeNotifier {
           action == EditorialAction.likeKnown;
       if (action == EditorialAction.like) _removed.remove(id);
       final priorLike = (_feed[id] ?? _later[id])?.liked ?? false;
-      if (knowing) {
+      if (knowing && !supportsReserve) {
         _removed.add(id);
         _feed.remove(id);
       }
       final liked = liking || (knowing && supportsEditions && priorLike);
       _applyRating(id, liked: liked, known: knowing);
+      queueFeedRefresh();
     } catch (_) {
       _notice = '反馈发送失败，请稍后重试。';
     } finally {
@@ -869,6 +942,7 @@ class EditorialFeedController extends ChangeNotifier {
           _lastProgress[key] = id;
         } else {
           _lastProgress.remove((bucket, EditorialAction.seen));
+          queueFeedRefresh();
         }
       } catch (_) {
         // Reading and navigation remain available when tracking fails.

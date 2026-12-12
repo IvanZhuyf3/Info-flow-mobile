@@ -39,6 +39,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   final _lastAnchor = <EditorialBucket, String>{};
   EditorialBucket _selected = EditorialBucket.feed;
   Timer? _poll;
+  Timer? _reserveRefresh;
   Timer? _cooldownTimer;
   Timer? _readingPoll;
   Timer? _visibilityTimer;
@@ -126,6 +127,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   void _pauseTracking() {
     _poll?.cancel();
     _poll = null;
+    _reserveRefresh?.cancel();
+    _reserveRefresh = null;
     _cooldownTimer?.cancel();
     _cooldownTimer = null;
     _readingPoll?.cancel();
@@ -134,6 +137,12 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   }
 
   void _checkDayOnReturn() {
+    if (_feed.supportsReserve) {
+      if (!_overlayOpen && !_opening) {
+        _feed.queueFeedRefresh(reconcileExpired: true);
+      }
+      return;
+    }
     final checked = _lastEditionCheck;
     if (!_overlayOpen &&
         !_opening &&
@@ -152,7 +161,13 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       _resetPolls();
     }
     _lastRefillPhase = phase;
-    final scope = (_feed.edition, _feed.selectedTopics.join('|'));
+    final topics = _feed.supportsReserve
+        ? (_feed.selectedTopics.toList()..sort())
+        : _feed.selectedTopics;
+    final scope = (
+      _feed.supportsReserve ? null : _feed.edition,
+      topics.join('|'),
+    );
     if (_shownScope != scope) {
       _shownScope = scope;
       _resumed.remove(EditorialBucket.feed);
@@ -173,15 +188,41 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   void _schedulePoll() {
     _scheduleReadingPoll();
     _scheduleCooldownWake();
+    if (mounted &&
+        _foreground &&
+        !_overlayOpen &&
+        !_opening &&
+        _selected == EditorialBucket.feed &&
+        _feed.supportsReserve) {
+      _reserveRefresh ??= Timer.periodic(const Duration(minutes: 1), (_) {
+        _feed.queueFeedRefresh(reconcileExpired: true);
+      });
+    } else {
+      _reserveRefresh?.cancel();
+      _reserveRefresh = null;
+    }
     if (!mounted ||
         !_foreground ||
         _overlayOpen ||
         _opening ||
         _selected != EditorialBucket.feed ||
-        _pollsRemaining == 0 ||
         _feed.submittingRefill ||
         _feed.changingTopics ||
-        _feed.loading(EditorialBucket.feed) ||
+        _feed.loading(EditorialBucket.feed)) {
+      _poll?.cancel();
+      _poll = null;
+      return;
+    }
+    if (_feed.feedRefreshPending || _feed.reconcileFeedPending) {
+      _poll?.cancel();
+      _poll = Timer(Duration.zero, () {
+        _poll = null;
+        if (_feed.feedRefreshPending) _resetPolls();
+        unawaited(_feed.refreshFeed());
+      });
+      return;
+    }
+    if (_pollsRemaining == 0 ||
         _feed.error(EditorialBucket.feed) != null ||
         !_feed.waitingForRefill) {
       _poll?.cancel();
@@ -490,7 +531,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     } finally {
       _opening = false;
       if (mounted) {
-        if (_foreground) _checkDayOnReturn();
+        if (_foreground && !_feed.supportsReserve) _checkDayOnReturn();
         _schedulePoll();
         _scheduleSeen();
       }
@@ -722,6 +763,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     final busy = _feed.loading(bucket) || submitting || changingTopics;
     final error = _feed.error(bucket);
     final waiting = isFeed && _feed.waitingForRefill;
+    final refill = isFeed ? _feed.refill : null;
+    final reserveReady = refill?.reserveReady;
     final canRefillWhileTranscribing =
         isFeed && _feed.canRefillWhileTranscribing;
     final quota = isFeed && _feed.quotaReached;
@@ -731,7 +774,9 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
         : !_feed.loaded(bucket)
         ? '正在连接…'
         : isFeed
-        ? '暂时没有新内容。'
+        ? reserveReady == null
+              ? '暂时没有新内容。'
+              : '点击「再来一批」加载推荐。'
         : '还没有稍后看的内容。';
     final message =
         error ??
@@ -767,6 +812,14 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                 ),
               ),
             ),
+          if (reserveReady != null)
+            Text(
+              '已备好 $reserveReady 条',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
           if (showProgress)
             const Padding(
               padding: EdgeInsets.all(12),
@@ -790,6 +843,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                     ? '重试'
                     : quota
                     ? '刷新状态'
+                    : reserveReady != null
+                    ? '再来一批'
                     : '再取一批',
               ),
             ),
@@ -816,7 +871,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
         pending > 0 ? '还有 $pending 条视频正在转写' : '正在等待视频转写…',
       EditorialRefillPhase.reviewing => '正在审阅候选内容…',
       EditorialRefillPhase.empty => '暂时没有新内容。',
-      EditorialRefillPhase.quota => '当日审阅额度已用完，明天可以继续。',
+      EditorialRefillPhase.quota when _feed.quotaReached => '当日审阅额度已用完，明天可以继续。',
       EditorialRefillPhase.unavailable => '暂时无法审阅新内容，请稍后重试。',
       null when _feed.waitingForRefill => '正在准备内容…',
       null when _feed.status == EditorialFeedStatus.unavailable => '暂时无法补充内容。',

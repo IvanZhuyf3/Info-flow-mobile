@@ -27,17 +27,21 @@ While either list has a pending reading, the app checks its status every
 30 seconds in the foreground, up to 12 times. New readings appear in place
 as they become available.
 
-The daily edition starts with up to eight cards, including eligible
-unread items. At the end of the list, tap **再取一批** to request more.
+With the 0.3.5 backend, tap **再来一批** to request up to ten recommendations.
+You can request another batch whenever the button is available. The footer
+shows how many recommendations the backend has prepared in reserve.
+Foreground checks refresh this count and remove expired cards locally.
+Opened, saved or rated cards remain in the feed for three hours. Saved items stay in **稍后看**. You can change or
+undo a dislike while its card is available. If a feedback write is still
+sending or failed, its panel stays available for recovery. Older backends
+retain **再取一批** and their existing refill rules.
+
 While a batch is preparing, the footer shows its current phase and any
-remaining video transcriptions. In 0.3.4, the first 15 foreground checks are
-two seconds apart. Later checks run every five seconds during preparation and
-every ten seconds during transcription, up to 120 checks. Newly published
-cards appear as the batch progresses. If the backend allows it, **再取一批**
-remains available while videos transcribe in the background. Use
+remaining video transcriptions. The first 15 foreground checks are two
+seconds apart. Later checks run every five seconds during preparation and
+every ten seconds during transcription, up to 120 checks. Use
 **查看准备进度** after automatic checks pause. Existing cards stay in place
-during checks and remain available if a refresh fails. The footer shows when
-the daily review allowance is exhausted.
+during checks and remain available if a refresh fails.
 The **主题** button opens an optional multi-select of broad topics.
 
 Swipe right to like. Swipe left in either **信息流** or **稍后看** to record

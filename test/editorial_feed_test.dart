@@ -298,6 +298,213 @@ Map<String, dynamic> _edition(
 };
 
 void personalEditionTests() {
+  testWidgets(
+    'refreshes the reserve feed on open and dislike without moving cards',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const openChannel = MethodChannel('io.infoflow.personal/bilibili');
+      messenger.setMockMethodCallHandler(openChannel, (_) async => true);
+      addTearDown(() => messenger.setMockMethodCallHandler(openChannel, null));
+      final writes = <String>[];
+      final cursors = <String?>[];
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.url.path.endsWith('/refill')) {
+            writes.add('refill');
+            return _json({'state': 'refilling'}, 202);
+          }
+          if (request.method == 'POST') {
+            writes.add((jsonDecode(request.body) as Map)['action'] as String);
+            return _json({'ok': true});
+          }
+          cursors.add(request.url.queryParameters['after']);
+          final loads = cursors.length;
+          return _json({
+            ..._edition([
+              if (loads == 1)
+                {
+                  ..._item('a'),
+                  'platform': 'bilibili',
+                  'url': 'https://www.bilibili.com/video/BV1234567890?p=2',
+                },
+              if (loads >= 2) _item('b'),
+              if (loads >= 3) _item('c'),
+              if (loads >= 4) _item('d'),
+            ], state: loads == 2 ? 'refilling' : 'ready'),
+            'refill': {
+              'phase': loads == 2
+                  ? 'reviewing'
+                  : loads == 4
+                  ? 'quota'
+                  : 'ready',
+              'reviews_remaining': null,
+              'reserve_ready': loads == 2 ? 29 : 30,
+            },
+          });
+        }),
+      );
+      await tester.pumpWidget(
+        Provider.value(
+          value: client,
+          child: const MaterialApp(home: EditorialHomeView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final first = find.byKey(const ValueKey('a'));
+      final position = tester.getRect(first);
+      expect(find.text('已备好 30 条'), findsOneWidget);
+      expect(find.text('再来一批'), findsOneWidget);
+      await tester.tap(find.text('Card a'));
+      await tester.pumpAndSettle();
+      expect(writes, contains('open'));
+      expect(find.text('已备好 29 条'), findsOneWidget);
+      expect(find.text('Card b'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('Card c'), findsOneWidget);
+      await tester.tap(find.byTooltip('更多操作').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('不喜欢'));
+      await tester.pumpAndSettle();
+      expect(writes, contains('dislike'));
+      expect(find.text('原因可选'), findsOneWidget);
+      expect(find.text('Card d'), findsOneWidget);
+      expect(tester.getRect(first), position);
+      expect(find.textContaining('审阅额度'), findsNothing);
+      expect(find.text('再来一批'), findsOneWidget);
+      expect(cursors, [null, null, null, null]);
+      expect(writes, isNot(contains('refill')));
+    },
+  );
+
+  test(
+    'explicit reserve refills can be repeated and coalesce double taps',
+    () async {
+      final post = Completer<http.Response>();
+      final refills = <Map<String, dynamic>>[];
+      var reserve = 0;
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.url.path.endsWith('/refill')) {
+            refills.add(jsonDecode(request.body) as Map<String, dynamic>);
+            return post.future;
+          }
+          return _json({
+            ..._edition(reserve > 0 ? [_item('a')] : [], state: 'idle'),
+            'refill': {'phase': 'idle', 'reserve_ready': reserve},
+          });
+        }),
+      );
+      final feed = EditorialFeedController(EditorialFeedApi(client));
+      addTearDown(feed.dispose);
+      await feed.load(EditorialBucket.feed);
+      expect(feed.canStartDailyRefill, isFalse);
+      final first = feed.requestRefill(manual: true);
+      await feed.requestRefill(manual: true);
+      reserve = 50;
+      post.complete(_json({'state': 'refilling'}, 202));
+      await first;
+      await feed.requestRefill(manual: true);
+      expect(refills, [
+        {'manual': true},
+        {'after': 'a', 'manual': true},
+      ]);
+    },
+  );
+
+  testWidgets(
+    'reserve checks keep the reading position at midnight and expire committed dislikes',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var loads = 0;
+      var refills = 0;
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.url.path.endsWith('/refill')) refills++;
+          if (request.method == 'POST') return _json({'ok': true});
+          loads++;
+          return _json({
+            ..._edition(
+              [
+                if (loads < 4)
+                  {..._item('aged'), if (loads > 1) 'disliked': true},
+                _item('current'),
+              ],
+              state: 'idle',
+              resume: loads >= 3 ? 'current' : '',
+              selected: loads >= 3 ? ['技术', '科学'] : ['科学', '技术'],
+            ),
+            if (loads >= 3) 'edition': '2026-12-12',
+            'refill': {'phase': 'idle', 'reserve_ready': loads < 4 ? 0 : 15},
+          });
+        }),
+      );
+      await tester.pumpWidget(
+        Provider.value(
+          value: client,
+          child: const MaterialApp(home: EditorialHomeView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Card aged'), findsOneWidget);
+      expect(find.text('已备好 0 条'), findsOneWidget);
+      final current = find.byKey(const ValueKey('current'));
+      await tester.tap(find.byTooltip('更多操作').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('不喜欢'));
+      await tester.pumpAndSettle();
+      expect(find.text('原因可选'), findsOneWidget);
+      final position = tester.getRect(current);
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('原因可选'), findsOneWidget);
+      expect(tester.getRect(current), position);
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('原因可选'), findsNothing);
+      expect(find.byKey(const ValueKey('aged')), findsNothing);
+      expect(find.text('已备好 15 条'), findsOneWidget);
+      expect(find.text('再来一批'), findsOneWidget);
+      expect(loads, 4);
+      expect(refills, 0);
+    },
+  );
+
+  test('expiry keeps a dislike while it is sending or failed', () async {
+    final post = Completer<http.Response>();
+    var loads = 0;
+    final client = ApiClient(
+      directClientFactory: () => MockClient((request) async {
+        if (request.method == 'POST') return post.future;
+        loads++;
+        return _json({
+          ..._edition(loads == 1 ? [_item('a')] : []),
+          'refill': {'phase': 'ready', 'reserve_ready': 1},
+        });
+      }),
+    );
+    final feed = EditorialFeedController(EditorialFeedApi(client));
+    addTearDown(feed.dispose);
+    const bucket = EditorialBucket.feed;
+    await feed.load(bucket);
+    final write = feed.dislike('a');
+    await feed.load(bucket, reconcileExpired: true);
+    expect(feed.items(bucket).single.id, 'a');
+    post.complete(_json({'detail': 'Write error'}, 500));
+    await write;
+    expect(feed.failedDislike('a'), isTrue);
+    await feed.load(bucket, reconcileExpired: true);
+    expect(feed.items(bucket).single.id, 'a');
+  });
+
   test(
     'rapid reason edits and undo serialize against the original rating',
     () async {
