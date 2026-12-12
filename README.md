@@ -11,20 +11,27 @@ Info Flow backend URL, including any reverse proxy prefix. The phone must be
 able to reach the Windows host through its system network (for example, through
 the phone's ZeroTier connection).
 
-Android opens on **信息流**. Tap any card to open the original content in its
-platform app or in an external browser. Bilibili video links prefer the
-official Android app and preserve the canonical part and timestamp. Returning
-to Info Flow keeps the card order and scroll position. New batches append.
+Info Flow 0.3.0 opens on **信息流**. Each card starts with the insight, followed
+by the original title, attribution, topic and video length when available.
+Tap a card to open the original in its platform app or in an external
+browser. Bilibili links prefer the official Android app and preserve the
+canonical part and timestamp. The app keeps its place when you return. When
+you reopen Info Flow, it can resume at the most recent item you viewed or
+opened on a compatible backend.
 
-Swipe right to like a card. Swipe left to hide it and reveal **撤销** in the
-same slot for five seconds. The app sends the dislike after the undo window
-and restores the card if submission fails. The overflow menu gives access to
-the same feedback actions and to **已懂，想看进阶**. The bookmark action manages
-**稍后看** independently of feedback.
+The daily edition starts with up to eight cards, including eligible
+unread items. At the end of the list, tap **再取一批** to request more.
+The **主题** button opens an optional multi-select of broad topics.
 
-The Android feed requires the Info Flow feed, feedback, and refill endpoints
-and uses the existing backend address and authentication session. The
-**连接设置** button can change or test the connection.
+Swipe right to like. Swipe left in either **信息流** or **稍后看** to reveal
+six optional reasons in the same slot for five seconds. Tap a different
+reason to change it, tap it again to clear it, or tap **撤销** to cancel
+the write. The long-press and overflow menus include **已懂，想看进阶** and
+**喜欢且已懂**. Bookmarks are independent of feedback.
+
+The app uses the current backend address and authentication session.
+Earlier Info Flow backends support basic feedback and manual fetching.
+The **连接设置** button can change or test the connection.
 
 Build a development APK from the repository root with `flutter pub get` and
 `flutter build apk --debug`. The APK is written to

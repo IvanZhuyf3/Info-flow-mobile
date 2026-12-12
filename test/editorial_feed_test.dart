@@ -31,6 +31,7 @@ http.Response _json(Map<String, dynamic> body, [int status = 200]) =>
     );
 
 void main() {
+  personalEditionTests();
   testWidgets('status-bar icons contrast with the feed background', (
     tester,
   ) async {
@@ -279,4 +280,382 @@ void main() {
       expect(feed.items(EditorialBucket.feed).first.liked, isTrue);
     },
   );
+}
+
+Map<String, dynamic> _edition(
+  Iterable<Map<String, dynamic>> items, {
+  String state = 'ready',
+  String resume = '',
+  List<String> selected = const ['科学', '技术'],
+}) => {
+  'items': items.toList(),
+  'state': state,
+  'edition': '2026-12-11',
+  'resume_id': resume,
+  'topics': ['科学', '技术'],
+  'selected_topics': selected,
+};
+
+void personalEditionTests() {
+  test(
+    'modern pages reconcile remote edits without dropping in-flight writes',
+    () async {
+      Completer<http.Response>? blockedFeed;
+      Completer<http.Response>? blockedLater;
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.method == 'POST') return _json({'ok': true});
+          if (request.url.queryParameters['bucket'] == 'later') {
+            return blockedLater == null
+                ? _json(_edition([]))
+                : blockedLater.future;
+          }
+          return blockedFeed == null
+              ? _json(_edition([_item('a')]))
+              : blockedFeed.future;
+        }),
+      );
+      final feed = EditorialFeedController(EditorialFeedApi(client));
+      addTearDown(feed.dispose);
+      await feed.load(EditorialBucket.feed);
+      blockedFeed = Completer<http.Response>();
+      final staleFeed = feed.load(EditorialBucket.feed);
+      await feed.rate('a', EditorialAction.like);
+      blockedFeed.complete(_json(_edition([_item('a')])));
+      await staleFeed;
+      expect(feed.items(EditorialBucket.feed).single.liked, isTrue);
+
+      blockedFeed = null;
+      await feed.load(EditorialBucket.feed);
+      expect(feed.items(EditorialBucket.feed).single.liked, isFalse);
+      await feed.rate('a', EditorialAction.known);
+      expect(feed.items(EditorialBucket.feed), isEmpty);
+
+      await feed.load(EditorialBucket.feed);
+      final item = feed.items(EditorialBucket.feed).single;
+      expect(item.known, isFalse);
+      blockedLater = Completer<http.Response>();
+      final staleLater = feed.load(EditorialBucket.later);
+      await feed.toggleSaved(item);
+      blockedLater.complete(_json(_edition([])));
+      await staleLater;
+      expect(feed.items(EditorialBucket.later).single.id, 'a');
+      expect(feed.items(EditorialBucket.later).single.liked, isFalse);
+
+      blockedLater = null;
+      await feed.load(EditorialBucket.later);
+      expect(feed.items(EditorialBucket.later), isEmpty);
+    },
+  );
+
+  test(
+    'edition rollover replaces the feed with the backend-visible items',
+    () async {
+      var edition = '2026-12-11';
+      var ids = ['read', 'unread'];
+      final client = ApiClient(
+        directClientFactory: () => MockClient(
+          (request) async => _json({
+            ..._edition(ids.map(_item), resume: ids.last),
+            'edition': edition,
+          }),
+        ),
+      );
+      final feed = EditorialFeedController(EditorialFeedApi(client));
+      addTearDown(feed.dispose);
+      await feed.load(EditorialBucket.feed);
+      expect(feed.items(EditorialBucket.feed).map((item) => item.id), [
+        'read',
+        'unread',
+      ]);
+
+      edition = '2026-12-12';
+      ids = ['unread', 'fresh'];
+      await feed.load(EditorialBucket.feed);
+      expect(feed.edition, edition);
+      expect(feed.resumeIds[EditorialBucket.feed], 'fresh');
+      expect(feed.items(EditorialBucket.feed).map((item) => item.id), ids);
+    },
+  );
+
+  testWidgets(
+    'narrow cards show full insight and keep their slot during editing',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 700));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const insight =
+          '数据表明，连续三天只看同一个来源会错过关键差异。作者用六组对照研究追踪这些差异，最后发现改变抽样窗口比增加样本更有效。';
+      final events = <Map<String, dynamic>>[];
+      final items = [
+        {
+          ..._item('a'),
+          'summary': insight,
+          'duration': 93,
+          'topic': '光谱',
+          'saved': true,
+        },
+        _item('b'),
+        _item('c'),
+      ];
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.method == 'GET') {
+            return _json(
+              _edition(
+                request.url.queryParameters['bucket'] == 'later'
+                    ? items.take(1)
+                    : items,
+              ),
+            );
+          }
+          if (request.url.path.endsWith('/feedback')) {
+            events.add(jsonDecode(request.body) as Map<String, dynamic>);
+          }
+          return _json({'ok': true});
+        }),
+      );
+      await tester.pumpWidget(
+        Provider.value(
+          value: client,
+          child: const MaterialApp(home: EditorialHomeView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final slot = find.byKey(const ValueKey('a'));
+      final next = find.byKey(const ValueKey('b'));
+      final nextBefore = tester.getRect(next);
+      expect(tester.widget<Text>(find.text(insight)).maxLines, isNull);
+      expect(
+        tester.getTopLeft(find.text(insight)).dy,
+        lessThan(tester.getTopLeft(find.text('Card a')).dy),
+      );
+      expect(find.text('1 分 33 秒'), findsOneWidget);
+      expect(tester.getSize(slot).height, tester.getSize(next).height);
+      expect(tester.takeException(), isNull);
+
+      await tester.drag(find.text(insight), const Offset(-150, 0));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChoiceChip), findsNWidgets(6));
+      expect(find.text('原因可选 · 5s'), findsOneWidget);
+      expect(tester.getRect(next), nextBefore);
+      await tester.tap(find.text('不感兴趣'));
+      await tester.pump();
+      await tester.tap(find.text('质量低下'));
+      await tester.pump();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '不感兴趣'))
+            .selected,
+        isFalse,
+      );
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '质量低下'))
+            .selected,
+        isTrue,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('原因可选 · 4s'), findsOneWidget);
+      await tester.tap(find.text('撤销'));
+      await tester.pump(const Duration(seconds: 5));
+      expect(events.where((event) => event['action'] == 'dislike'), isEmpty);
+      expect(tester.getRect(next), nextBefore);
+
+      await tester.tap(find.text('稍后看'));
+      await tester.pumpAndSettle();
+      await tester.drag(find.text(insight), const Offset(-150, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('内容重复'));
+      await tester.pump();
+      await tester.tap(find.text('已经知道'));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(events.where((event) => event['action'] == 'dislike'), [
+        {'id': 'a', 'action': 'dislike', 'reason': 'known'},
+      ]);
+      expect(find.text(insight), findsOneWidget);
+      expect(find.byTooltip('移出稍后看'), findsOneWidget);
+
+      await tester.longPress(find.text(insight));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('喜欢且已懂'));
+      await tester.pumpAndSettle();
+      expect(events.where((event) => event['action'] == 'like_known'), [
+        {'id': 'a', 'action': 'like_known'},
+      ]);
+      expect(find.byTooltip('已喜欢'), findsOneWidget);
+      expect(find.byTooltip('移出稍后看'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'resumes an edition and only requests manual content at the footer',
+    (tester) async {
+      final refillRequests = <Map<String, dynamic>>[];
+      final feedback = <Map<String, dynamic>>[];
+      final queries = <Map<String, String>>[];
+      var count = 8;
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.method == 'GET') {
+            queries.add(request.url.queryParameters);
+            return _json(
+              _edition([
+                for (var index = 0; index < count; index++)
+                  {
+                    ..._item('entry-$index'),
+                    'platform': 'bilibili',
+                    'url': 'https://www.bilibili.com/video/BV1234567890?p=2',
+                  },
+              ], resume: 'entry-4'),
+            );
+          }
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          if (request.url.path.endsWith('/refill')) {
+            refillRequests.add(body);
+            if (body['manual'] == true) count++;
+          } else {
+            feedback.add(body);
+          }
+          return _json({'ok': true});
+        }),
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('io.infoflow.personal/bilibili');
+      messenger.setMockMethodCallHandler(channel, (_) async => true);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        Provider.value(
+          value: client,
+          child: const MaterialApp(home: EditorialHomeView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Card entry-4').hitTestable(), findsOneWidget);
+      expect(find.text('Card entry-0').hitTestable(), findsNothing);
+      expect(refillRequests, [
+        {'manual': false},
+      ]);
+      final loadsAfterEntry = queries.length;
+
+      final resumed = find.text('Card entry-4');
+      final beforeOpen = tester.getRect(resumed);
+      await tester.tap(resumed);
+      await tester.pumpAndSettle();
+      expect(
+        feedback,
+        contains(equals({'id': 'entry-4', 'action': 'open', 'bucket': 'feed'})),
+      );
+      expect(tester.getRect(resumed), beforeOpen);
+
+      await tester.scrollUntilVisible(find.text('再取一批'), 250);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(queries, hasLength(loadsAfterEntry));
+      expect(refillRequests, hasLength(1));
+      final seen = feedback
+          .where((event) => event['action'] == 'seen')
+          .toList();
+      expect(seen, isNotEmpty);
+      expect(seen.last['bucket'], 'feed');
+      final visibleCard = tester.getRect(
+        find.byKey(ValueKey<String>(seen.last['id'] as String)),
+      );
+      final viewport = tester.getRect(find.byType(CustomScrollView));
+      expect(
+        visibleCard.intersect(viewport).height,
+        greaterThan(visibleCard.height / 2),
+      );
+
+      final existing = find.text('Card entry-7');
+      final previousPlace = tester.getRect(existing);
+      await tester.tap(find.text('再取一批'));
+      await tester.pumpAndSettle();
+      expect(refillRequests.last, {'after': 'entry-7', 'manual': true});
+      expect(tester.getRect(existing), previousPlace);
+      expect(find.text('Card entry-8'), findsOneWidget);
+    },
+  );
+
+  testWidgets('topics can be edited after a rejected update', (tester) async {
+    var attempts = 0;
+    final requested = <Map<String, dynamic>>[];
+    final client = ApiClient(
+      directClientFactory: () => MockClient((request) async {
+        if (request.method == 'GET') {
+          return _json(
+            _edition([
+              _item(attempts >= 2 ? 'new' : 'original'),
+            ], selected: attempts >= 2 ? ['技术'] : ['科学', '技术']),
+          );
+        }
+        if (request.url.path.endsWith('/topics')) {
+          attempts++;
+          requested.add(jsonDecode(request.body) as Map<String, dynamic>);
+          if (attempts == 1) return _json({'detail': 'unknown'}, 422);
+        }
+        return _json({'ok': true});
+      }),
+    );
+    await tester.pumpWidget(
+      Provider.value(
+        value: client,
+        child: const MaterialApp(home: EditorialHomeView()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (var attempt = 0; attempt < 2; attempt++) {
+      await tester.tap(find.byTooltip('主题'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilterChip, '科学'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用'));
+      await tester.pumpAndSettle();
+      if (attempt == 0) expect(find.text('Card original'), findsOneWidget);
+    }
+    expect(requested, [
+      {
+        'topics': ['技术'],
+      },
+      {
+        'topics': ['技术'],
+      },
+    ]);
+    expect(find.text('Card new'), findsOneWidget);
+    expect(find.text('Card original'), findsNothing);
+  });
+
+  testWidgets('edition polling stops after 150 seconds without a refill loop', (
+    tester,
+  ) async {
+    var loads = 0;
+    var refills = 0;
+    final client = ApiClient(
+      directClientFactory: () => MockClient((request) async {
+        if (request.method == 'GET') {
+          loads++;
+          return _json(_edition([], state: loads == 1 ? 'idle' : 'refilling'));
+        }
+        if (request.url.path.endsWith('/refill')) refills++;
+        return _json({'ok': true});
+      }),
+    );
+    await tester.pumpWidget(
+      Provider.value(
+        value: client,
+        child: const MaterialApp(home: EditorialHomeView()),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    for (var i = 0; i < 33; i++) {
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+    }
+    expect(refills, 1);
+    expect(loads, 32);
+    expect(find.text('查看准备进度'), findsOneWidget);
+  });
 }

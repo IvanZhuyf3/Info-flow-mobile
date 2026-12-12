@@ -1,14 +1,15 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../api/client.dart';
-import '../models/recommendation.dart';
 import '../providers/auth_provider.dart';
 import '../providers/editorial_feed_controller.dart';
 import '../services/content_launcher.dart';
-import '../widgets/cover_image.dart';
+import '../widgets/editorial_card.dart';
 import 'settings_view.dart';
 
 class EditorialHomeView extends StatefulWidget {
@@ -20,23 +21,35 @@ class EditorialHomeView extends StatefulWidget {
 
 class _EditorialHomeViewState extends State<EditorialHomeView>
     with WidgetsBindingObserver {
+  static const _listTop = 12.0;
+  static const _pollBudget = 30;
+  static const _pollInterval = Duration(seconds: 5);
   late final ApiClient _client = context.read<ApiClient>();
   late EditorialFeedController _feed;
   final _feedScroll = ScrollController();
   final _laterScroll = ScrollController();
+  final _lists = <EditorialBucket, (List<EditorialItem>, double)>{};
+  final _resizedOffsets = <EditorialBucket, double>{};
+  final _resumed = <EditorialBucket>{};
+  final _lastAnchor = <EditorialBucket, String>{};
   EditorialBucket _selected = EditorialBucket.feed;
   Timer? _poll;
+  Timer? _visibilityTimer;
   int _pollsRemaining = 0;
-  String? _lastAutomaticCursor;
+  String? _requestedDailyEdition;
+  (String?, String)? _shownScope;
+  DateTime? _lastEditionCheck;
   bool _foreground = true;
-  bool _settingsOpen = false;
+  bool _overlayOpen = false;
   bool _opening = false;
+  bool _layoutScheduled = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _feedScroll.addListener(_nearEnd);
+    _feedScroll.addListener(_scheduleSeen);
+    _laterScroll.addListener(_scheduleSeen);
     _createFeed();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_loadInitial());
@@ -46,17 +59,34 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   void _createFeed() {
     _feed = EditorialFeedController(EditorialFeedApi(_client))
       ..addListener(_onFeedChanged);
+    _resumed.clear();
+    _lastAnchor.clear();
+    _requestedDailyEdition = null;
+    _shownScope = null;
+    _lastEditionCheck = null;
   }
 
-  Future<void> _loadInitial() async {
-    _pollsRemaining = 6;
-    await _feed.load(EditorialBucket.feed);
+  Future<void> _loadInitial({bool checkingDay = false}) async {
+    if (!checkingDay) _pollsRemaining = _pollBudget;
+    final feed = _feed;
+    final count = await feed.load(EditorialBucket.feed);
+    if (!mounted || !identical(feed, _feed) || count == null) return;
+    if (feed.supportsEditions) {
+      _lastEditionCheck = DateTime.now();
+      if (_requestedDailyEdition != feed.edition) {
+        _requestedDailyEdition = feed.edition;
+        _pollsRemaining = _pollBudget;
+        await feed.requestRefill(manual: false);
+      }
+    }
+    _schedulePoll();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
+    _visibilityTimer?.cancel();
     _feed.dispose();
     _feedScroll.dispose();
     _laterScroll.dispose();
@@ -68,15 +98,39 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     _foreground = state == AppLifecycleState.resumed;
     if (_foreground) {
       _feed.settleExpiredDislikes();
+      _checkDayOnReturn();
       _schedulePoll();
+      _scheduleSeen();
     } else {
-      _poll?.cancel();
-      _poll = null;
+      _pauseTracking();
+    }
+  }
+
+  void _pauseTracking() {
+    _poll?.cancel();
+    _poll = null;
+    _visibilityTimer?.cancel();
+  }
+
+  void _checkDayOnReturn() {
+    final checked = _lastEditionCheck;
+    if (!_overlayOpen &&
+        !_opening &&
+        _feed.supportsEditions &&
+        (checked == null ||
+            DateTime.now().difference(checked) >= const Duration(minutes: 1))) {
+      unawaited(_loadInitial(checkingDay: true));
     }
   }
 
   void _onFeedChanged() {
     if (!mounted) return;
+    final scope = (_feed.edition, _feed.selectedTopics.join('|'));
+    if (_shownScope != scope) {
+      _shownScope = scope;
+      _resumed.remove(EditorialBucket.feed);
+      _lastAnchor.remove(EditorialBucket.feed);
+    }
     setState(() {});
     final notice = _feed.takeNotice();
     if (notice != null) _showNotice(notice);
@@ -84,14 +138,14 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   }
 
   void _showNotice(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _schedulePoll() {
-    if (!_foreground ||
-        _settingsOpen ||
+    if (!mounted ||
+        !_foreground ||
+        _overlayOpen ||
         _opening ||
         _selected != EditorialBucket.feed ||
         _pollsRemaining == 0 ||
@@ -101,61 +155,166 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
         _feed.status != EditorialFeedStatus.refilling) {
       return;
     }
-    _poll = Timer(const Duration(seconds: 3), () {
+    _poll = Timer(_pollInterval, () {
       _poll = null;
       _pollsRemaining--;
       unawaited(_feed.load(EditorialBucket.feed));
     });
   }
 
-  void _nearEnd() {
+  ScrollController _scrollFor(EditorialBucket bucket) =>
+      bucket == EditorialBucket.feed ? _feedScroll : _laterScroll;
+
+  void _scheduleAfterLayout() {
+    if (_layoutScheduled) return;
+    _layoutScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _layoutScheduled = false;
+      if (!mounted) return;
+      final bucket = _selected;
+      final scroll = _scrollFor(bucket);
+      final list = _lists[bucket];
+      for (final entry in _resizedOffsets.entries) {
+        final position = _scrollFor(entry.key).position;
+        position.jumpTo(entry.value.clamp(0.0, position.maxScrollExtent));
+      }
+      _resizedOffsets.clear();
+      if (_feed.loaded(bucket) &&
+          !_resumed.contains(bucket) &&
+          scroll.hasClients &&
+          list != null) {
+        final index = list.$1.indexWhere(
+          (item) => item.id == _feed.resumeIds[bucket],
+        );
+        _resumed.add(bucket);
+        if (index >= 0) {
+          final position = scroll.position;
+          final centered =
+              _listTop +
+              index * list.$2 +
+              (list.$2 - editorialCardGap - position.viewportDimension) / 2;
+          scroll.jumpTo(centered.clamp(0.0, position.maxScrollExtent));
+          _lastAnchor[bucket] = _visibleAnchor(bucket) ?? list.$1[index].id;
+        } else if (scroll.offset != 0 && _feed.supportsEditions) {
+          scroll.jumpTo(0);
+        }
+      }
+      _scheduleSeen();
+    });
+  }
+
+  String? _visibleAnchor(EditorialBucket bucket) {
+    final scroll = _scrollFor(bucket);
+    final list = _lists[bucket];
+    if (list == null || list.$1.isEmpty || !scroll.hasClients) return null;
+    final (items, extent) = list;
+    final position = scroll.position;
+    final top = position.pixels;
+    final bottom = top + position.viewportDimension;
+    final center = (top + bottom) / 2;
+    final first = math.max(0, ((top - _listTop) / extent).floor());
+    String? anchor;
+    var distance = double.infinity;
+    for (var index = first; index < items.length; index++) {
+      final leading = _listTop + index * extent;
+      if (leading >= bottom) break;
+      final trailing = leading + extent - editorialCardGap;
+      final visible = math.min(bottom, trailing) - math.max(top, leading);
+      if (visible <
+              math.min(trailing - leading, position.viewportDimension) * 0.55 ||
+          _feed.pending(items[index].id)) {
+        continue;
+      }
+      final nextDistance = ((leading + trailing) / 2 - center).abs();
+      if (nextDistance < distance) {
+        distance = nextDistance;
+        anchor = items[index].id;
+      }
+    }
+    return anchor;
+  }
+
+  void _scheduleSeen() {
+    _visibilityTimer?.cancel();
     if (!_foreground ||
         _opening ||
-        _settingsOpen ||
-        _selected != EditorialBucket.feed ||
-        !_feedScroll.hasClients ||
-        !_feedScroll.position.isScrollingNotifier.value ||
-        _feedScroll.position.extentAfter > 320 ||
-        _feed.cursor == null ||
-        _feed.cursor == _lastAutomaticCursor ||
-        _feed.loading(EditorialBucket.feed) ||
-        _feed.refilling ||
-        _feed.status == EditorialFeedStatus.unavailable) {
+        _overlayOpen ||
+        !_feed.supportsEditions ||
+        !_resumed.contains(_selected) ||
+        !_scrollFor(_selected).hasClients) {
       return;
     }
-    _lastAutomaticCursor = _feed.cursor;
-    unawaited(_more());
+    final bucket = _selected;
+    _visibilityTimer = Timer(const Duration(milliseconds: 450), () {
+      if (_selected != bucket ||
+          _scrollFor(bucket).position.isScrollingNotifier.value) {
+        return;
+      }
+      final id = _visibleAnchor(bucket);
+      if (id == null || _lastAnchor[bucket] == id) return;
+      _lastAnchor[bucket] = id;
+      _feed.recordProgress(bucket, id, EditorialAction.seen);
+    });
   }
 
   Future<void> _more() async {
-    _pollsRemaining = 6;
-    final feed = _feed;
-    final count = await feed.load(EditorialBucket.feed);
-    if (!mounted || !identical(feed, _feed)) return;
-    if (count == 0 &&
-        (feed.status == EditorialFeedStatus.idle ||
-            feed.status == EditorialFeedStatus.ready)) {
-      await feed.requestRefill();
-    }
+    _pollsRemaining = _pollBudget;
+    await _feed.requestRefill(manual: true);
     _schedulePoll();
   }
 
   void _select(EditorialBucket bucket) {
     if (_selected == bucket) return;
-    _poll?.cancel();
-    _poll = null;
+    _pauseTracking();
     setState(() => _selected = bucket);
     if (bucket == EditorialBucket.later) {
       unawaited(_feed.load(bucket));
     } else {
+      _checkDayOnReturn();
       _schedulePoll();
     }
   }
 
+  void _setOverlay(bool open) {
+    if (!mounted) return;
+    _overlayOpen = open;
+    if (open) {
+      _pauseTracking();
+    } else {
+      _schedulePoll();
+      _scheduleSeen();
+    }
+  }
+
+  Future<void> _topics() async {
+    _setOverlay(true);
+    final current = _feed.topics.where(_feed.selectedTopics.contains).toList();
+    final next = await showModalBottomSheet<List<String>>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (context) => _TopicSheet(
+        topics: _feed.topics,
+        selected: current.isEmpty ? _feed.topics : current,
+      ),
+    );
+    if (!mounted) return;
+    if (next != null && !listEquals(next, current)) {
+      final changed = await _feed.updateTopics(next);
+      if (!mounted) return;
+      if (changed) {
+        _requestedDailyEdition = null;
+        _resumed.remove(EditorialBucket.feed);
+        _lastAnchor.remove(EditorialBucket.feed);
+        if (_feedScroll.hasClients) _feedScroll.jumpTo(0);
+        unawaited(_loadInitial());
+      }
+    }
+    _setOverlay(false);
+  }
+
   Future<void> _settings() async {
-    _poll?.cancel();
-    _poll = null;
-    _settingsOpen = true;
+    _setOverlay(true);
     final previous = (_client.baseUrl, _client.connectionMode);
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -163,14 +322,14 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       ),
     );
     if (!mounted) return;
-    _settingsOpen = false;
+    _setOverlay(false);
     if (saved == true) {
       if (previous != (_client.baseUrl, _client.connectionMode)) {
+        _pauseTracking();
         _feed.dispose();
         if (_feedScroll.hasClients) _feedScroll.jumpTo(0);
         if (_laterScroll.hasClients) _laterScroll.jumpTo(0);
         _createFeed();
-        _lastAutomaticCursor = null;
       }
       await context.read<AuthProvider>().checkStatus();
       if (!mounted) return;
@@ -178,16 +337,15 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       if (_selected == EditorialBucket.later) {
         unawaited(_feed.load(EditorialBucket.later));
       }
-    } else {
-      _schedulePoll();
     }
   }
 
   Future<void> _open(EditorialItem item) async {
     if (_opening) return;
     _opening = true;
-    _poll?.cancel();
-    _poll = null;
+    _pauseTracking();
+    final bucket = _selected;
+    final feed = _feed;
     final parsed = Uri.tryParse(item.url);
     final verified =
         parsed != null &&
@@ -200,15 +358,27 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
             parsed.host.endsWith('.bilibili.com')) &&
         parsed.pathSegments.length >= 2 &&
         parsed.pathSegments.first == 'video';
-    final opened = await ContentLauncher.open(
-      sourcePlatform: item.platform,
-      contentId: fromVideoUrl ? parsed.pathSegments[1] : item.id,
-      contentUrl: verified ? item.url : '',
-    );
-    if (!mounted) return;
-    _opening = false;
-    if (!opened) _showNotice('无法打开原内容。');
-    _schedulePoll();
+    try {
+      final opened = await ContentLauncher.open(
+        sourcePlatform: item.platform,
+        contentId: fromVideoUrl ? parsed.pathSegments[1] : item.id,
+        contentUrl: verified ? item.url : '',
+      );
+      if (!mounted || !identical(_feed, feed)) return;
+      if (opened) {
+        _lastAnchor[bucket] = _visibleAnchor(bucket) ?? item.id;
+        feed.recordProgress(bucket, item.id, EditorialAction.open);
+      } else {
+        _showNotice('无法打开原内容。');
+      }
+    } finally {
+      _opening = false;
+      if (mounted) {
+        if (_foreground) _checkDayOnReturn();
+        _schedulePoll();
+        _scheduleSeen();
+      }
+    }
   }
 
   Future<void> _retry(EditorialBucket bucket) async {
@@ -218,24 +388,39 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       if (!mounted || auth.needsLogin) return;
     }
     if (bucket == EditorialBucket.later) {
-      unawaited(_feed.load(bucket));
+      await _feed.load(bucket);
     } else if (_feed.error(bucket) != null) {
-      unawaited(_loadInitial());
+      await _loadInitial();
+    } else if (_feed.status == EditorialFeedStatus.refilling) {
+      _pollsRemaining = _pollBudget;
+      await _feed.load(bucket);
     } else {
-      unawaited(_more());
+      await _more();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final busy = _feed.sendingFeedback || _feed.changingTopics;
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         title: const Text('Info Flow'),
         actions: [
+          if (_feed.topics.isNotEmpty && _selected == EditorialBucket.feed)
+            IconButton(
+              tooltip: '主题',
+              onPressed:
+                  busy ||
+                      _feed.submittingRefill ||
+                      _feed.loading(EditorialBucket.feed)
+                  ? null
+                  : _topics,
+              icon: const Icon(Icons.tune),
+            ),
           IconButton(
             tooltip: '连接设置',
-            onPressed: _feed.sendingFeedback ? null : _settings,
+            onPressed: busy ? null : _settings,
             icon: const Icon(Icons.settings_outlined),
           ),
           const SizedBox(width: 6),
@@ -247,8 +432,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
         child: IndexedStack(
           index: _selected.index,
           children: [
-            _buildList(EditorialBucket.feed, _feedScroll),
-            _buildList(EditorialBucket.later, _laterScroll),
+            _buildList(EditorialBucket.feed),
+            _buildList(EditorialBucket.later),
           ],
         ),
       ),
@@ -272,56 +457,91 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     );
   }
 
-  Widget _buildList(EditorialBucket bucket, ScrollController scroll) {
+  Widget _buildList(EditorialBucket bucket) {
     final items = _feed.items(bucket);
-    final isFeed = bucket == EditorialBucket.feed;
-    final scale = MediaQuery.textScalerOf(context);
-    final height = 156.0 + (scale.scale(100.0) - 100.0).clamp(0.0, 216.0);
     final indexes = {for (final (index, item) in items.indexed) item.id: index};
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
-        child: ListView.builder(
-          key: PageStorageKey(bucket),
-          controller: scroll,
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-          itemCount: items.length + 1,
-          findChildIndexCallback: (key) =>
-              key is ValueKey<String> ? indexes[key.value] : null,
-          itemBuilder: (context, index) {
-            if (index == items.length) return _end(bucket, items.isEmpty);
-            final item = items[index];
-            final dislike = isFeed ? () => _feed.dislike(item.id) : null;
-            final like = isFeed
-                ? () => _feed.rate(item.id, EditorialAction.like)
-                : null;
-            final known = isFeed
-                ? () => _feed.rate(item.id, EditorialAction.known)
-                : null;
-            return SizedBox(
-              key: ValueKey(item.id),
-              height: height + 10,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: _feed.pending(item.id) && isFeed
-                    ? _UndoCard(
-                        item: item,
-                        undo: _feed.canUndo(item.id)
-                            ? () => _feed.undo(item.id)
-                            : null,
-                      )
-                    : _EditorialCard(
-                        item: item,
-                        open: () => _open(item),
-                        save: _feed.saving(item.id)
-                            ? null
-                            : () => _feed.toggleSaved(item),
-                        like: _feed.rating(item.id) ? null : like,
-                        dislike: _feed.rating(item.id) ? null : dislike,
-                        known: _feed.rating(item.id) ? null : known,
-                      ),
-              ),
+        constraints: const BoxConstraints(maxWidth: 680),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final side = constraints.maxWidth < 350 ? 10.0 : 14.0;
+            final metrics = EditorialCardMetrics(
+              context,
+              constraints.maxWidth - 2 * side,
+            );
+            final extent = metrics.height(items) + editorialCardGap;
+            _rememberLayout(bucket, items, extent);
+            _scheduleAfterLayout();
+            return CustomScrollView(
+              key: PageStorageKey(bucket),
+              controller: _scrollFor(bucket),
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(side, _listTop, side, 0),
+                  sliver: SliverFixedExtentList(
+                    itemExtent: extent,
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final item = items[index];
+                        final rating = _feed.rating(item.id);
+                        return Padding(
+                          key: ValueKey(item.id),
+                          padding: const EdgeInsets.only(
+                            bottom: editorialCardGap,
+                          ),
+                          child: _feed.pending(item.id)
+                              ? EditorialDislikeCard(
+                                  metrics: metrics,
+                                  remaining: _feed.pendingSeconds(item.id) ?? 0,
+                                  selected: _feed.pendingReason(item.id),
+                                  undo: _feed.canUndo(item.id)
+                                      ? () => _feed.undo(item.id)
+                                      : null,
+                                  choose: (reason) =>
+                                      _feed.selectReason(item.id, reason),
+                                )
+                              : EditorialCard(
+                                  item: item,
+                                  metrics: metrics,
+                                  open: () => _open(item),
+                                  save: _feed.saving(item.id)
+                                      ? null
+                                      : () => _feed.toggleSaved(item),
+                                  like: rating
+                                      ? null
+                                      : () => _feed.rate(
+                                          item.id,
+                                          EditorialAction.like,
+                                        ),
+                                  dislike: rating
+                                      ? null
+                                      : () => _feed.dislike(item.id),
+                                  known: rating
+                                      ? null
+                                      : () => _feed.rate(
+                                          item.id,
+                                          EditorialAction.known,
+                                        ),
+                                  likeKnown: rating || !_feed.supportsEditions
+                                      ? null
+                                      : () => _feed.rate(
+                                          item.id,
+                                          EditorialAction.likeKnown,
+                                        ),
+                                  onMenuVisibility: _setOverlay,
+                                ),
+                        );
+                      },
+                      childCount: items.length,
+                      findChildIndexCallback: (key) =>
+                          key is ValueKey<String> ? indexes[key.value] : null,
+                    ),
+                  ),
+                ),
+                SliverToBoxAdapter(child: _end(bucket, items.isEmpty)),
+              ],
             );
           },
         ),
@@ -329,10 +549,38 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     );
   }
 
+  void _rememberLayout(
+    EditorialBucket bucket,
+    List<EditorialItem> items,
+    double extent,
+  ) {
+    final previous = _lists[bucket];
+    _lists[bucket] = (items, extent);
+    final scroll = _scrollFor(bucket);
+    if (previous == null ||
+        previous.$1.isEmpty ||
+        !scroll.hasClients ||
+        scroll.offset <= _listTop) {
+      return;
+    }
+    final offset = scroll.offset - _listTop;
+    final oldIndex = (offset / previous.$2).floor();
+    if (oldIndex >= previous.$1.length) return;
+    final anchorId = previous.$1[oldIndex].id;
+    final newIndex = items.indexWhere((item) => item.id == anchorId);
+    if (newIndex < 0 || (newIndex == oldIndex && previous.$2 == extent)) return;
+    _resizedOffsets[bucket] =
+        _listTop +
+        newIndex * extent +
+        (offset - oldIndex * previous.$2).clamp(0.0, extent);
+  }
+
   Widget _end(EditorialBucket bucket, bool empty) {
     final theme = Theme.of(context);
     final isFeed = bucket == EditorialBucket.feed;
-    final busy = _feed.loading(bucket) || (isFeed && _feed.refilling);
+    final busy =
+        _feed.loading(bucket) ||
+        (isFeed && (_feed.refilling || _feed.changingTopics));
     final error = _feed.error(bucket);
     final waiting = isFeed && _feed.status == EditorialFeedStatus.refilling;
     final unavailable =
@@ -340,7 +588,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     final message =
         error ??
         (waiting
-            ? '正在补充内容…'
+            ? '正在准备内容…'
             : unavailable
             ? '暂时无法补充内容。'
             : empty && !_feed.loaded(bucket)
@@ -353,7 +601,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     final showProgress = busy && (!waiting || _pollsRemaining > 0);
     final showButton = !showProgress && (isFeed || error != null);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 10, 8, 12),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(
         children: [
           if (message != null)
@@ -376,10 +624,14 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
               ),
             ),
           if (showButton)
-            TextButton(
+            OutlinedButton(
               onPressed: () => _retry(bucket),
               child: Text(
-                error != null || waiting || unavailable ? '重试' : '加载更多',
+                error != null || unavailable
+                    ? '重试'
+                    : waiting
+                    ? '查看准备进度'
+                    : '再取一批',
               ),
             ),
         ],
@@ -388,255 +640,76 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   }
 }
 
-class _UndoCard extends StatelessWidget {
-  const _UndoCard({required this.item, required this.undo});
+class _TopicSheet extends StatefulWidget {
+  const _TopicSheet({required this.topics, required this.selected});
 
-  final EditorialItem item;
-  final VoidCallback? undo;
+  final List<String> topics;
+  final List<String> selected;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card.outlined(
-      margin: EdgeInsets.zero,
-      color: theme.colorScheme.surfaceContainerLow,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                undo == null ? '正在提交不喜欢…' : '已暂时隐藏',
-                style: theme.textTheme.labelLarge,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-            if (undo != null)
-              TextButton.icon(
-                onPressed: undo,
-                icon: const Icon(Icons.undo),
-                label: const Text('撤销'),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
+  State<_TopicSheet> createState() => _TopicSheetState();
 }
 
-class _EditorialCard extends StatelessWidget {
-  const _EditorialCard({
-    required this.item,
-    required this.open,
-    required this.save,
-    required this.like,
-    required this.dislike,
-    required this.known,
-  });
-
-  final EditorialItem item;
-  final VoidCallback open;
-  final VoidCallback? save;
-  final VoidCallback? like;
-  final VoidCallback? dislike;
-  final VoidCallback? known;
-
-  Future<void> _showActions(BuildContext context) async {
-    final action = await showModalBottomSheet<VoidCallback>(
-      context: context,
-      useSafeArea: true,
-      builder: (sheet) => SafeArea(
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: Icon(
-                item.liked ? Icons.favorite : Icons.favorite_border,
-              ),
-              title: Text(item.liked ? '已喜欢' : '喜欢'),
-              enabled: !item.liked && like != null,
-              onTap: () => Navigator.pop(sheet, like),
-            ),
-            ListTile(
-              leading: const Icon(Icons.thumb_down_outlined),
-              title: const Text('不喜欢'),
-              enabled: dislike != null,
-              onTap: () => Navigator.pop(sheet, dislike),
-            ),
-            ListTile(
-              leading: const Icon(Icons.school_outlined),
-              title: const Text('已懂，想看进阶'),
-              enabled: known != null,
-              onTap: () => Navigator.pop(sheet, known),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (context.mounted) action?.call();
-  }
+class _TopicSheetState extends State<_TopicSheet> {
+  late final Set<String> _selected = widget.selected.toSet();
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final source = sourcePlatformLabel(item.platform);
-    final attribution = [
-      source,
-      item.author,
-    ].where((text) => text.isNotEmpty).join(' · ');
-    final card = Card.outlined(
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      color: theme.colorScheme.surface,
-      child: InkWell(
-        onTap: open,
-        onLongPress: known == null ? null : () => _showActions(context),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 6, 4),
-          child: Column(
-            children: [
-              Expanded(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (attribution.isNotEmpty)
-                            Text(
-                              attribution,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          const SizedBox(height: 4),
-                          Text(
-                            item.title.isEmpty ? '未命名内容' : item.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              height: 1.18,
-                            ),
-                          ),
-                          if (item.summary.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Flexible(
-                              child: Text(
-                                item.summary,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    if (item.imageUrl.isNotEmpty &&
-                        MediaQuery.sizeOf(context).width > 340 &&
-                        MediaQuery.textScalerOf(context).scale(1) <= 1.5)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 0, 6, 0),
-                        child: ExcludeSemantics(
-                          child: CoverImage(
-                            url: item.imageUrl,
-                            sourcePlatform: item.platform,
-                            width: 90,
-                            height: 68,
-                            borderRadius: 8,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  if (like != null || item.liked)
-                    IconButton(
-                      tooltip: item.liked ? '已喜欢' : '喜欢',
-                      onPressed: item.liked ? null : like,
-                      icon: Icon(
-                        item.liked ? Icons.favorite : Icons.favorite_border,
-                        color: item.liked ? theme.colorScheme.primary : null,
-                      ),
-                    ),
-                  IconButton(
-                    tooltip: item.saved ? '移出稍后看' : '加入稍后看',
-                    onPressed: save,
-                    icon: Icon(
-                      item.saved ? Icons.bookmark : Icons.bookmark_outline,
-                    ),
+    final scheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('信息流主题', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final topic in widget.topics)
+                  FilterChip(
+                    label: Text(topic),
+                    selected: _selected.contains(topic),
+                    onSelected: (selected) => setState(() {
+                      if (selected) {
+                        _selected.add(topic);
+                      } else {
+                        _selected.remove(topic);
+                      }
+                    }),
                   ),
-                  if (known != null)
-                    IconButton(
-                      tooltip: '更多操作',
-                      onPressed: () => _showActions(context),
-                      icon: const Icon(Icons.more_horiz),
-                    ),
-                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton(
+                  onPressed: () =>
+                      setState(() => _selected.addAll(widget.topics)),
+                  child: const Text('全选'),
+                ),
+                FilledButton(
+                  onPressed: _selected.isEmpty
+                      ? null
+                      : () => Navigator.pop(
+                          context,
+                          widget.topics.where(_selected.contains).toList(),
+                        ),
+                  child: const Text('应用'),
+                ),
+              ],
+            ),
+            if (_selected.isEmpty)
+              Text(
+                '请至少选择一个主题。',
+                style: TextStyle(color: scheme.onSurfaceVariant),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (like == null && dislike == null) return card;
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: Dismissible(
-        key: ValueKey('swipe-${item.id}'),
-        direction: DismissDirection.horizontal,
-        dismissThresholds: const {
-          DismissDirection.startToEnd: 0.25,
-          DismissDirection.endToStart: 0.25,
-        },
-        background: _swipeBackground(context, positive: true),
-        secondaryBackground: _swipeBackground(context, positive: false),
-        confirmDismiss: (direction) async {
-          switch (direction) {
-            case DismissDirection.startToEnd:
-              if (!item.liked) like?.call();
-            case DismissDirection.endToStart:
-              dislike?.call();
-            default:
-              break;
-          }
-          return false;
-        },
-        child: card,
-      ),
-    );
-  }
-
-  Widget _swipeBackground(BuildContext context, {required bool positive}) {
-    final colors = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: positive ? colors.primaryContainer : colors.errorContainer,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Align(
-        alignment: positive ? Alignment.centerLeft : Alignment.centerRight,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18),
-          child: Icon(
-            positive ? Icons.favorite_outline : Icons.thumb_down_outlined,
-            color: positive
-                ? colors.onPrimaryContainer
-                : colors.onErrorContainer,
-          ),
+          ],
         ),
       ),
     );

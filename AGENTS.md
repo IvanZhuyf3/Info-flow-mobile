@@ -37,8 +37,10 @@ Info Flow uses the Android application ID `io.infoflow.personal`.
 
 - The authenticated Android app opens EditorialHomeView from lib/main.dart. It shares the existing login, backend address, and tailnet settings.
 - Video playback is handed off to the corresponding app or system browser. Account sign-in and article reading retain their own WebViews.
-- lib/providers/editorial_feed_controller.dart manages feed paging, per-card undo deadlines, feedback, and the watch-later list. lib/views/editorial_home_view.dart owns scroll positions, bounded refill polling, and external handoff through ContentLauncher.
-- Run flutter test test/editorial_feed_test.dart for swipe, paging, watch-later, connection compatibility, and Android handoff regression coverage. Windows host tests may require an isolated Dart-only Tailscale setup.
+- `lib/providers/editorial_feed_controller.dart` owns the feed and watch-later API, the edition, feedback deadlines, independent bookmarks, and serialized reading progress. It detects edition support from the feed response and preserves older API behavior.
+- `lib/views/editorial_home_view.dart` restores `resume_id`, records a substantially visible center card after scrolling settles, and hands originals to ContentLauncher. It polls only while the backend prepares a batch, with a 150-second budget, and the feed footer is the sole manual refill entry point.
+- `lib/widgets/editorial_card.dart` defines the equal card heights, actions, and optional reason chips shared between the feed and watch-later list.
+- Run `flutter test test/editorial_feed_test.dart` for swipe, refill, progress, watch-later, connection compatibility, and Android handoff coverage. Windows host tests may require the isolated Dart-only Tailscale setup.
 
 ## Coding Style & Naming Conventions
 
