@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../api/client.dart';
 import '../models/reading.dart';
 
-enum EditorialBucket { feed, later }
+enum EditorialBucket { feed, later, history, favorites }
 
 enum EditorialAction {
   like,
@@ -15,6 +15,8 @@ enum EditorialAction {
   clear,
   save,
   unsave,
+  favorite,
+  unfavorite,
   seen,
   open;
 
@@ -114,6 +116,7 @@ class EditorialItem {
     required this.imageUrl,
     required this.liked,
     required this.saved,
+    this.favorited = false,
     this.known = false,
     this.disliked = false,
     this.reason = '',
@@ -135,6 +138,7 @@ class EditorialItem {
       imageUrl: read('image_url'),
       liked: json['liked'] == true,
       saved: json['saved'] == true,
+      favorited: json['favorited'] == true,
       known: json['known'] == true,
       disliked: json['disliked'] == true,
       reason: read('reason'),
@@ -155,6 +159,7 @@ class EditorialItem {
   final String imageUrl;
   final bool liked;
   final bool saved;
+  final bool favorited;
   final bool known;
   final bool disliked;
   final String reason;
@@ -165,12 +170,14 @@ class EditorialItem {
   EditorialItem withFeedback({
     bool? liked,
     bool? saved,
+    bool? favorited,
     bool? known,
     bool? disliked,
     String? reason,
   }) => _copy(
     liked: liked,
     saved: saved,
+    favorited: favorited,
     known: known,
     disliked: disliked,
     reason: reason,
@@ -182,6 +189,7 @@ class EditorialItem {
   EditorialItem _copy({
     bool? liked,
     bool? saved,
+    bool? favorited,
     bool? known,
     bool? disliked,
     String? reason,
@@ -196,6 +204,7 @@ class EditorialItem {
     imageUrl: imageUrl,
     liked: liked ?? this.liked,
     saved: saved ?? this.saved,
+    favorited: favorited ?? this.favorited,
     known: known ?? this.known,
     disliked: disliked ?? this.disliked,
     reason: reason ?? this.reason,
@@ -214,6 +223,8 @@ class EditorialPage {
     required this.topics,
     required this.selectedTopics,
     this.hasMore = false,
+    this.batchId,
+    this.nextAfter,
     this.refill,
   });
 
@@ -224,6 +235,8 @@ class EditorialPage {
   final List<String>? topics;
   final List<String>? selectedTopics;
   final bool hasMore;
+  final String? batchId;
+  final String? nextAfter;
   final EditorialRefill? refill;
 }
 
@@ -276,6 +289,8 @@ class EditorialFeedApi {
       topics: strings(json['topics']),
       selectedTopics: strings(json['selected_topics']),
       hasMore: json['has_more'] == true,
+      batchId: json['batch_id'] is String ? json['batch_id'] as String : null,
+      nextAfter: nonempty(json['next_after']),
       refill: refill,
     );
   }
@@ -332,7 +347,7 @@ class EditorialFeedApi {
 typedef _EditorialRating = (EditorialAction, DislikeReason?);
 
 class _DislikeEdit {
-  _DislikeEdit(EditorialItem item)
+  _DislikeEdit(EditorialItem item, this.bucket)
     : previous = (
         switch ((item.liked, item.known, item.disliked)) {
           (true, true, _) => EditorialAction.likeKnown,
@@ -347,6 +362,7 @@ class _DislikeEdit {
       );
 
   final _EditorialRating previous;
+  final EditorialBucket bucket;
   DislikeReason? reason;
   bool undoing = false;
   bool sending = false;
@@ -374,6 +390,8 @@ class EditorialFeedController extends ChangeNotifier {
   final DateTime Function() _now;
   final _feed = <String, EditorialItem>{};
   final _later = <String, EditorialItem>{};
+  final _history = <String, EditorialItem>{};
+  final _favorites = <String, EditorialItem>{};
   final _removed = <String>{};
   final _loading = <EditorialBucket>{};
   final _loaded = <EditorialBucket>{};
@@ -383,11 +401,14 @@ class EditorialFeedController extends ChangeNotifier {
   final _editedDislikes = <String>{};
   final _rating = <String>{};
   final _saving = <String>{};
+  final _favoriting = <String>{};
   final _ratingsLocally =
       <String, ({bool liked, bool known, bool disliked, String reason})>{};
   final _savedLocally = <String, bool>{};
+  final _favoritesLocally = <String, bool>{};
   final _lastRatingRevision = <String, int>{};
   final _lastSaveRevision = <String, int>{};
+  final _lastFavoriteRevision = <String, int>{};
   int _feedbackRevision = 0;
   final _lastProgress = <(EditorialBucket, EditorialAction), String>{};
   final _queuedSeen = <EditorialBucket, int>{};
@@ -396,6 +417,7 @@ class EditorialFeedController extends ChangeNotifier {
   EditorialRefill? refill;
   DateTime? _refillRetryAt;
   String? edition;
+  String? batchId;
   final resumeIds = <EditorialBucket, String>{};
   List<String> topics = const [];
   List<String> selectedTopics = const [];
@@ -406,10 +428,26 @@ class EditorialFeedController extends ChangeNotifier {
   bool _changingTopics = false;
   bool _supportsRatingReasons = false;
   String? _cursor;
+  String? _historyAfter;
+  int _historyRevision = 0;
   bool _disposed = false;
 
-  Map<String, EditorialItem> _cards(EditorialBucket bucket) =>
-      bucket == EditorialBucket.feed ? _feed : _later;
+  Map<String, EditorialItem> _cards(EditorialBucket bucket) => switch (bucket) {
+    EditorialBucket.feed => _feed,
+    EditorialBucket.later => _later,
+    EditorialBucket.history => _history,
+    EditorialBucket.favorites => _favorites,
+  };
+
+  EditorialItem? _item(String id, EditorialBucket bucket) =>
+      _cards(bucket)[id] ??
+      _feed[id] ??
+      _later[id] ??
+      _history[id] ??
+      _favorites[id];
+
+  bool get supportsBatches => batchId != null;
+  bool get hasHistoryMore => _historyAfter != null;
 
   List<EditorialItem> items(EditorialBucket bucket) =>
       _cards(bucket).values.toList();
@@ -479,10 +517,12 @@ class EditorialFeedController extends ChangeNotifier {
   DislikeReason? dislikeReason(String id) => _dislikes[id]?.reason;
   bool rating(String id) => _rating.contains(id);
   bool saving(String id) => _saving.contains(id);
+  bool favoriting(String id) => _favoriting.contains(id);
   bool get sendingFeedback =>
       _dislikes.values.any((entry) => entry.sending) ||
       _rating.isNotEmpty ||
-      _saving.isNotEmpty;
+      _saving.isNotEmpty ||
+      _favoriting.isNotEmpty;
   bool get waitingForRefill =>
       refill?.phase.isActive ?? (status == EditorialFeedStatus.refilling);
   bool get canRefillWhileTranscribing =>
@@ -495,6 +535,7 @@ class EditorialFeedController extends ChangeNotifier {
   bool get refilling => _refilling || waitingForRefill;
   bool get canStartDailyRefill =>
       supportsEditions &&
+      !supportsBatches &&
       !supportsReserve &&
       _feed.isEmpty &&
       (refill?.phase == EditorialRefillPhase.idle ||
@@ -522,7 +563,7 @@ class EditorialFeedController extends ChangeNotifier {
   }
 
   void queueFeedRefresh({bool reconcileExpired = false}) {
-    if (_disposed || !supportsReserve) return;
+    if (_disposed || (!supportsReserve && !supportsBatches)) return;
     if (reconcileExpired) {
       if (_reconcileFeedPending) return;
       _reconcileFeedPending = true;
@@ -553,15 +594,22 @@ class EditorialFeedController extends ChangeNotifier {
     EditorialBucket bucket, {
     bool checkingProgress = false,
     bool reconcileExpired = false,
+    bool loadMore = false,
   }) async {
+    if (loadMore && (bucket != EditorialBucket.history || !hasHistoryMore)) {
+      return null;
+    }
     if (_disposed || !_loading.add(bucket)) return null;
     final requestRevision = _feedbackRevision;
+    final requestHistoryRevision = _historyRevision;
     notifyListeners();
     try {
-      final after =
-          bucket == EditorialBucket.feed &&
-              !supportsEditions &&
-              !supportsReserve
+      final after = loadMore
+          ? _historyAfter
+          : bucket == EditorialBucket.feed &&
+                !supportsBatches &&
+                !supportsEditions &&
+                !supportsReserve
           ? _cursor
           : null;
       final page = await _api.load(
@@ -570,10 +618,17 @@ class EditorialFeedController extends ChangeNotifier {
         checkingProgress: checkingProgress,
       );
       if (_disposed) return null;
-      if (page.edition != null) _supportsRatingReasons = true;
+      if (bucket == EditorialBucket.history &&
+          _historyRevision != requestHistoryRevision) {
+        return null;
+      }
+      if (page.edition != null || page.batchId != null) {
+        _supportsRatingReasons = true;
+      }
       // Modern pages include all writes completed before this request.
       bool preserve(int? revision) =>
-          page.edition == null || (revision ?? 0) > requestRevision;
+          (page.edition == null && !supportsBatches && page.batchId == null) ||
+          (revision ?? 0) > requestRevision;
       EditorialItem reconcile(EditorialItem item) {
         final local = pending(item.id) || preserve(_lastRatingRevision[item.id])
             ? _ratingsLocally[item.id]
@@ -586,6 +641,9 @@ class EditorialFeedController extends ChangeNotifier {
           saved: preserve(_lastSaveRevision[item.id])
               ? _savedLocally[item.id]
               : null,
+          favorited: preserve(_lastFavoriteRevision[item.id])
+              ? _favoritesLocally[item.id]
+              : null,
         );
       }
 
@@ -595,6 +653,25 @@ class EditorialFeedController extends ChangeNotifier {
         resumeIds.remove(bucket);
       }
       if (bucket == EditorialBucket.feed) {
+        final newBatch = page.batchId;
+        if (newBatch != null) {
+          if (newBatch != batchId &&
+              newBatch.isNotEmpty &&
+              page.items.isNotEmpty) {
+            _feed.clear();
+            _cursor = null;
+          }
+          if (page.items.any((item) => !_feed.containsKey(item.id))) {
+            _historyRevision++;
+            _loaded.remove(EditorialBucket.history);
+            _historyAfter = null;
+          }
+          if (newBatch.isNotEmpty && page.items.isNotEmpty) {
+            batchId = newBatch;
+          } else {
+            batchId ??= '';
+          }
+        }
         final wasWaiting = waitingForRefill;
         final hadReserve = supportsReserve;
         status = page.status;
@@ -619,7 +696,7 @@ class EditorialFeedController extends ChangeNotifier {
               waitingForRefill ||
               page.items.isEmpty ||
               _feed.keys.any(_editedDislikes.contains);
-          if (scopeChanged || !keepItems) {
+          if (!supportsBatches && (scopeChanged || !keepItems)) {
             _feed.clear();
             _cursor = null;
           }
@@ -628,7 +705,10 @@ class EditorialFeedController extends ChangeNotifier {
           selectedTopics = nextSelectedTopics;
         }
         if (page.items.isNotEmpty) _cursor = page.items.last.id;
-        if (reconcileExpired && supportsReserve && !page.hasMore) {
+        if (reconcileExpired &&
+            supportsReserve &&
+            !supportsBatches &&
+            !page.hasMore) {
           final available = page.items.map((item) => item.id).toSet();
           _feed.removeWhere((id, _) {
             final edit = _dislikes[id];
@@ -646,6 +726,27 @@ class EditorialFeedController extends ChangeNotifier {
             _feed[item.id] = reconcile(item);
           }
         }
+      } else if (bucket == EditorialBucket.history) {
+        if (!loadMore) _history.clear();
+        for (final item in page.items) {
+          _history[item.id] = reconcile(item);
+        }
+        final next = page.nextAfter ?? page.items.lastOrNull?.id;
+        _historyAfter = page.hasMore && next != after ? next : null;
+      } else if (bucket == EditorialBucket.favorites) {
+        final next = <String, EditorialItem>{
+          for (final item in _favorites.values)
+            if (preserve(_lastFavoriteRevision[item.id]) &&
+                _favoritesLocally[item.id] == true)
+              item.id: item,
+          for (final item in page.items)
+            if (!preserve(_lastFavoriteRevision[item.id]) ||
+                _favoritesLocally[item.id] != false)
+              item.id: reconcile(item).withFeedback(favorited: true),
+        };
+        _favorites
+          ..clear()
+          ..addAll(next);
       } else {
         final next = <String, EditorialItem>{};
         for (final item in page.items) {
@@ -723,7 +824,10 @@ class EditorialFeedController extends ChangeNotifier {
     _refilling = true;
     notifyListeners();
     try {
-      if (!supportsEditions && manual && !whileTranscribing) {
+      if (!supportsEditions &&
+          !supportsBatches &&
+          manual &&
+          !whileTranscribing) {
         final count = await load(bucket, checkingProgress: true);
         if (count != 0 ||
             waitingForRefill ||
@@ -735,7 +839,9 @@ class EditorialFeedController extends ChangeNotifier {
       if (_disposed) return;
       await _api.refill(
         manual ? _cursor : null,
-        manual: supportsEditions || whileTranscribing ? manual : null,
+        manual: supportsEditions || supportsBatches || whileTranscribing
+            ? manual
+            : null,
         whileTranscribing: whileTranscribing,
       );
       if (!_disposed) await load(bucket, checkingProgress: true);
@@ -759,8 +865,10 @@ class EditorialFeedController extends ChangeNotifier {
       _queuedSeen[EditorialBucket.feed] =
           (_queuedSeen[EditorialBucket.feed] ?? 0) + 1;
       _lastProgress.remove((EditorialBucket.feed, EditorialAction.seen));
-      _feed.clear();
-      _cursor = null;
+      if (!supportsBatches) {
+        _feed.clear();
+        _cursor = null;
+      }
       _loaded.remove(EditorialBucket.feed);
       status = EditorialFeedStatus.idle;
       refill = null;
@@ -775,10 +883,13 @@ class EditorialFeedController extends ChangeNotifier {
     }
   }
 
-  Future<void> dislike(String id) async {
-    final item = _feed[id] ?? _later[id];
+  Future<void> dislike(
+    String id, {
+    EditorialBucket bucket = EditorialBucket.feed,
+  }) async {
+    final item = _item(id, bucket);
     if (_disposed || item == null || pending(id) || rating(id)) return;
-    final entry = _DislikeEdit(item);
+    final entry = _DislikeEdit(item, bucket);
     _dislikes[id] = entry;
     _editedDislikes.add(id);
     await _sendDislike(id, entry);
@@ -823,7 +934,12 @@ class EditorialFeedController extends ChangeNotifier {
             : EditorialAction.like;
         final wireReason = supportsRatingReasons ? reason : null;
         try {
-          await _api.feedback(id, wireAction, reason: wireReason);
+          await _api.feedback(
+            id,
+            wireAction,
+            reason: wireReason,
+            bucket: supportsBatches ? entry.bucket : null,
+          );
         } catch (_) {
           if ((action, reason) != entry.desired) continue;
           entry.failed = true;
@@ -870,26 +986,25 @@ class EditorialFeedController extends ChangeNotifier {
       disliked: disliked,
       reason: reason,
     );
-    if (_feed[id] case final item?) {
-      _feed[id] = item.withFeedback(
-        liked: liked,
-        known: known,
-        disliked: disliked,
-        reason: reason,
-      );
-    }
-    if (_later[id] case final item?) {
-      _later[id] = item.withFeedback(
-        liked: liked,
-        known: known,
-        disliked: disliked,
-        reason: reason,
-      );
+    for (final bucket in EditorialBucket.values) {
+      final cards = _cards(bucket);
+      if (cards[id] case final item?) {
+        cards[id] = item.withFeedback(
+          liked: liked,
+          known: known,
+          disliked: disliked,
+          reason: reason,
+        );
+      }
     }
   }
 
-  Future<void> rate(String id, EditorialAction action) async {
-    if ((!_feed.containsKey(id) && !_later.containsKey(id)) ||
+  Future<void> rate(
+    String id,
+    EditorialAction action, {
+    EditorialBucket bucket = EditorialBucket.feed,
+  }) async {
+    if (_item(id, bucket) == null ||
         (action == EditorialAction.likeKnown && !supportsRatingReasons) ||
         pending(id) ||
         !_rating.add(id)) {
@@ -897,7 +1012,7 @@ class EditorialFeedController extends ChangeNotifier {
     }
     notifyListeners();
     try {
-      await _api.feedback(id, action);
+      await _api.feedback(id, action, bucket: supportsBatches ? bucket : null);
       if (_disposed) return;
       final liking =
           action == EditorialAction.like || action == EditorialAction.likeKnown;
@@ -905,8 +1020,8 @@ class EditorialFeedController extends ChangeNotifier {
           action == EditorialAction.known ||
           action == EditorialAction.likeKnown;
       if (action == EditorialAction.like) _removed.remove(id);
-      final priorLike = (_feed[id] ?? _later[id])?.liked ?? false;
-      if (knowing && !supportsReserve) {
+      final priorLike = _item(id, bucket)?.liked ?? false;
+      if (knowing && !supportsReserve && !supportsBatches) {
         _removed.add(id);
         _feed.remove(id);
       }
@@ -926,7 +1041,7 @@ class EditorialFeedController extends ChangeNotifier {
     String id,
     EditorialAction action,
   ) {
-    if (_disposed || !supportsEditions) return;
+    if (_disposed || (!supportsEditions && !supportsBatches)) return;
     final sequence = (_queuedSeen[bucket] ?? 0) + 1;
     if (action == EditorialAction.seen) _queuedSeen[bucket] = sequence;
     final key = (bucket, action);
@@ -950,7 +1065,10 @@ class EditorialFeedController extends ChangeNotifier {
     });
   }
 
-  Future<void> toggleSaved(EditorialItem item) async {
+  Future<void> toggleSaved(
+    EditorialItem item, {
+    EditorialBucket bucket = EditorialBucket.feed,
+  }) async {
     final id = item.id;
     if (!_saving.add(id)) return;
     final next = supportsEditions
@@ -961,14 +1079,20 @@ class EditorialFeedController extends ChangeNotifier {
       await _api.feedback(
         id,
         next ? EditorialAction.save : EditorialAction.unsave,
+        bucket: supportsBatches ? bucket : null,
       );
       if (_disposed) return;
       _lastSaveRevision[id] = ++_feedbackRevision;
       _savedLocally[id] = next;
-      final feedItem = _feed[id];
-      if (feedItem != null) _feed[id] = feedItem.withFeedback(saved: next);
+      final current = _item(id, bucket) ?? item;
+      for (final source in EditorialBucket.values) {
+        final cards = _cards(source);
+        if (cards[id] case final copy?) {
+          cards[id] = copy.withFeedback(saved: next);
+        }
+      }
       if (next) {
-        _later[id] = (feedItem ?? item).withFeedback(saved: true);
+        _later[id] = current.withFeedback(saved: true);
       } else {
         _later.remove(id);
       }
@@ -976,6 +1100,49 @@ class EditorialFeedController extends ChangeNotifier {
       _notice = '稍后看更新失败，请稍后重试。';
     } finally {
       _saving.remove(id);
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> toggleFavorite(
+    EditorialItem item,
+    EditorialBucket bucket,
+  ) async {
+    final id = item.id;
+    if (!supportsBatches || !_favoriting.add(id)) return;
+    final next = !(_item(id, bucket) ?? item).favorited;
+    notifyListeners();
+    try {
+      await _api.feedback(
+        id,
+        next ? EditorialAction.favorite : EditorialAction.unfavorite,
+        bucket: bucket,
+      );
+      if (_disposed) return;
+      _lastFavoriteRevision[id] = ++_feedbackRevision;
+      _favoritesLocally[id] = next;
+      final current = _item(id, bucket) ?? item;
+      for (final source in EditorialBucket.values) {
+        final cards = _cards(source);
+        if (cards[id] case final copy?) {
+          cards[id] = copy.withFeedback(favorited: next);
+        }
+      }
+      if (next) {
+        final updated = {
+          id: current.withFeedback(favorited: true),
+          ..._favorites,
+        };
+        _favorites
+          ..clear()
+          ..addAll(updated);
+      } else {
+        _favorites.remove(id);
+      }
+    } catch (_) {
+      _notice = '收藏更新失败，请稍后重试。';
+    } finally {
+      _favoriting.remove(id);
       if (!_disposed) notifyListeners();
     }
   }

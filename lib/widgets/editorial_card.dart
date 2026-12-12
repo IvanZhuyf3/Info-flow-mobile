@@ -126,6 +126,7 @@ class EditorialDislikeCard extends StatelessWidget {
     required this.retry,
     required this.undo,
     required this.choose,
+    this.favorite,
   });
 
   final EditorialCardMetrics metrics;
@@ -134,6 +135,7 @@ class EditorialDislikeCard extends StatelessWidget {
   final VoidCallback? retry;
   final VoidCallback undo;
   final ValueChanged<DislikeReason> choose;
+  final Widget? favorite;
 
   @override
   Widget build(BuildContext context) {
@@ -171,6 +173,7 @@ class EditorialDislikeCard extends StatelessWidget {
                     icon: const Icon(Icons.undo, size: 18),
                     label: const Text('撤销'),
                   ),
+                  ?favorite,
                 ],
               ),
             ),
@@ -222,6 +225,7 @@ class EditorialCard extends StatelessWidget {
     required this.open,
     this.openReading,
     required this.save,
+    this.favorite,
     required this.like,
     required this.dislike,
     required this.known,
@@ -234,6 +238,7 @@ class EditorialCard extends StatelessWidget {
   final VoidCallback open;
   final VoidCallback? openReading;
   final VoidCallback? save;
+  final Widget? favorite;
   final VoidCallback? like;
   final VoidCallback? dislike;
   final VoidCallback? known;
@@ -401,6 +406,7 @@ class EditorialCard extends StatelessWidget {
                         color: item.saved ? colors.primary : null,
                       ),
                     ),
+                    ?favorite,
                     IconButton(
                       tooltip: '更多操作',
                       onPressed: actionsEnabled

@@ -105,6 +105,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     final card = find.text('Card item-5');
+    expect(find.text('历史'), findsNothing);
+    expect(find.text('收藏夹'), findsNothing);
     await tester.scrollUntilVisible(card, 210);
     await tester.pumpAndSettle();
     final position = tester.getRect(card);
@@ -298,6 +300,186 @@ Map<String, dynamic> _edition(
 };
 
 void personalEditionTests() {
+  testWidgets(
+    'empty batch advertises history and favorites without auto refill',
+    (tester) async {
+      final posts = <String>[];
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.method == 'POST') posts.add(request.url.path);
+          return _json({..._edition([], state: 'idle'), 'batch_id': ''});
+        }),
+      );
+      await tester.pumpWidget(
+        Provider.value(
+          value: client,
+          child: const MaterialApp(home: EditorialHomeView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(OutlinedButton, '换一批'), findsOneWidget);
+      expect(find.text('历史'), findsOneWidget);
+      expect(find.text('收藏夹'), findsOneWidget);
+      expect(posts, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'an empty swap preserves the old batch and a new batch scrolls to top',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var swaps = 0;
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.url.path.endsWith('/refill')) {
+            swaps++;
+            return _json({'state': 'refilling'}, 202);
+          }
+          if (request.method == 'POST') return _json({'ok': true});
+          return _json({
+            ..._edition(switch (swaps) {
+              0 => [for (var i = 0; i < 7; i++) _item('old-$i')],
+              1 => [],
+              _ => [for (var i = 0; i < 7; i++) _item('new-$i')],
+            }, resume: swaps > 1 ? 'new-6' : ''),
+            'batch_id': swaps == 0 ? 'before' : 'after',
+            'refill': {'phase': 'ready', 'reserve_ready': 10},
+          });
+        }),
+      );
+      await tester.pumpWidget(
+        Provider.value(
+          value: client,
+          child: const MaterialApp(home: EditorialHomeView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('历史'), findsOneWidget);
+      expect(find.text('收藏夹'), findsOneWidget);
+      final batch = find.widgetWithText(OutlinedButton, '换一批');
+      await tester.scrollUntilVisible(batch, 300);
+      await tester.pumpAndSettle();
+      final scroll = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView).first)
+          .controller!;
+      final offset = scroll.offset;
+      expect(offset, greaterThan(0));
+      await tester.tap(batch);
+      await tester.pumpAndSettle();
+      expect(find.text('Card old-6'), findsOneWidget);
+      expect(scroll.offset, offset);
+      await tester.tap(batch);
+      await tester.pumpAndSettle();
+      expect(find.text('Card new-0'), findsOneWidget);
+      expect(find.text('Card old-6'), findsNothing);
+      expect(scroll.offset, 0);
+      expect(swaps, 2);
+    },
+  );
+
+  test(
+    'batch polling appends within an ID and history paginates newest first',
+    () async {
+      var feedLoads = 0;
+      final cursors = <String?>[];
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.url.queryParameters['bucket'] == 'history') {
+            final after = request.url.queryParameters['after'];
+            cursors.add(after);
+            return _json({
+              ..._edition(switch (after) {
+                null => [_item('new-2'), _item('new-1')],
+                'cursor-1' => [_item('old-2')],
+                _ => [_item('old-1')],
+              }),
+              'has_more': after != 'old-2',
+              if (after == null) 'next_after': 'cursor-1',
+            });
+          }
+          feedLoads++;
+          return _json({
+            ..._edition([
+              _item('new-1'),
+              if (feedLoads > 1) _item('new-2'),
+            ], state: 'refilling'),
+            'batch_id': 'current',
+          });
+        }),
+      );
+      final controller = EditorialFeedController(EditorialFeedApi(client));
+      addTearDown(controller.dispose);
+      await controller.load(EditorialBucket.feed);
+      await controller.load(EditorialBucket.feed, checkingProgress: true);
+      expect(controller.items(EditorialBucket.feed).map((item) => item.id), [
+        'new-1',
+        'new-2',
+      ]);
+      await controller.load(EditorialBucket.history);
+      await controller.load(EditorialBucket.history, loadMore: true);
+      await controller.load(EditorialBucket.history, loadMore: true);
+      await controller.load(EditorialBucket.history, loadMore: true);
+      expect(cursors, [null, 'cursor-1', 'old-2']);
+      expect(controller.hasHistoryMore, isFalse);
+      expect(controller.items(EditorialBucket.history).map((item) => item.id), [
+        'new-2',
+        'new-1',
+        'old-2',
+        'old-1',
+      ]);
+    },
+  );
+
+  test(
+    'favorites synchronize independently of save and rating in every bucket',
+    () async {
+      final writes = <Map<String, dynamic>>[];
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.method == 'POST') {
+            writes.add(jsonDecode(request.body) as Map<String, dynamic>);
+            return _json({'ok': true});
+          }
+          final bucket = request.url.queryParameters['bucket'];
+          return _json({
+            ..._edition([
+              if (bucket != 'favorites')
+                {..._item('a'), 'saved': true, 'liked': true},
+            ]),
+            if (bucket == 'feed') 'batch_id': 'current',
+          });
+        }),
+      );
+      final controller = EditorialFeedController(EditorialFeedApi(client));
+      addTearDown(controller.dispose);
+      for (final bucket in EditorialBucket.values) {
+        await controller.load(bucket);
+      }
+      final historyItem = controller.items(EditorialBucket.history).single;
+      await controller.toggleFavorite(historyItem, EditorialBucket.history);
+      for (final bucket in EditorialBucket.values) {
+        final item = controller.items(bucket).single;
+        expect(item.favorited, isTrue);
+        expect(item.saved, isTrue);
+        expect(item.liked, isTrue);
+      }
+      await controller.toggleFavorite(
+        controller.items(EditorialBucket.favorites).single,
+        EditorialBucket.favorites,
+      );
+      expect(controller.items(EditorialBucket.favorites), isEmpty);
+      expect(controller.items(EditorialBucket.later).single.saved, isTrue);
+      expect(controller.items(EditorialBucket.feed).single.liked, isTrue);
+      expect(writes, [
+        {'id': 'a', 'action': 'favorite', 'bucket': 'history'},
+        {'id': 'a', 'action': 'unfavorite', 'bucket': 'favorites'},
+      ]);
+    },
+  );
+
   testWidgets(
     'refreshes the reserve feed on open and dislike without moving cards',
     (tester) async {

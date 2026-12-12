@@ -35,6 +35,7 @@ Info Flow uses the Android application ID `io.infoflow.personal`.
 
 ## Info Flow Android feed
 
+- When the feed returns `batch_id`, the controller retains the current batch until it receives cards for a different ID. The view then scrolls home to the top. History paginates with `next_after` and favorites stay independent of watch-later and rating state. The history and favorites destinations appear only with batch-capable servers.
 - The authenticated Android app opens EditorialHomeView from lib/main.dart. It shares the existing login, backend address, and tailnet settings.
 - Video playback is handed off to the corresponding app or system browser. Account sign-in and article reading retain their own WebViews.
 - `lib/providers/editorial_feed_controller.dart` owns the feed and watch-later API, the edition, session-local dislike editors, independent bookmarks, and serialized reading progress. Dislikes write immediately. Each item's reason edits and undo run serially against the rating saved before dislike. It reads the optional `refill` phase with a fallback to the legacy `state` field. Progress checks update and append cards within the current edition and topic selection.

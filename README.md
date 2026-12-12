@@ -20,21 +20,21 @@ canonical part and timestamp. The app keeps its place when you return. When
 you reopen Info Flow, it can resume at the most recent item you viewed or
 opened on a compatible backend.
 
-When a BiliNote reading is ready, its card shows a **阅读版** button in both
-**信息流** and **稍后看**. It opens the reading inside Info Flow using the
+When a BiliNote reading is ready, its card shows a **阅读版** button in any
+list that contains the card. It opens the reading inside Info Flow using the
 existing backend session over the phone's system network.
-While either list has a pending reading, the app checks its status every
+While a list has a pending reading, the app checks its status every
 30 seconds in the foreground, up to 12 times. New readings appear in place
 as they become available.
 
-With the 0.3.5 backend, tap **再来一批** to request up to ten recommendations.
-You can request another batch whenever the button is available. The footer
-shows how many recommendations the backend has prepared in reserve.
-Foreground checks refresh this count and remove expired cards locally.
-Opened, saved or rated cards remain in the feed for three hours. Saved items stay in **稍后看**. You can change or
-undo a dislike while its card is available. If a feedback write is still
-sending or failed, its panel stays available for recovery. Older backends
-retain **再取一批** and their existing refill rules.
+With the 0.3.6 backend, tap **换一批** to request up to ten recommendations.
+The existing batch remains in place until the first card of a new batch arrives.
+The app then takes you to the start of that batch. More cards can arrive
+without moving your reading position. **历史** shows all issued batches from
+newest to oldest, with **加载更多** for earlier cards. The star adds a card to
+**收藏夹** with twice the weight of a like. Liking the same favorite keeps the total at two. Removing it restores any earlier rating. Ratings and **稍后看** are independent.
+The footer shows how many recommendations the backend has prepared in reserve.
+Older backends retain their existing buttons and lists.
 
 While a batch is preparing, the footer shows its current phase and any
 remaining video transcriptions. The first 15 foreground checks are two
@@ -44,7 +44,7 @@ every ten seconds during transcription, up to 120 checks. Use
 during checks and remain available if a refresh fails.
 The **主题** button opens an optional multi-select of broad topics.
 
-Swipe right to like. Swipe left in either **信息流** or **稍后看** to record
+Swipe right to like. Swipe left on a card to record
 a dislike and show six optional reasons in the same slot for the current
 browsing session. Tap a reason to add or change it, tap the selected reason
 again to return to a generic dislike, or tap **撤销** to restore the previous

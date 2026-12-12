@@ -31,8 +31,9 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   static const _readingPollInterval = Duration(seconds: 30);
   late final ApiClient _client = context.read<ApiClient>();
   late EditorialFeedController _feed;
-  final _feedScroll = ScrollController();
-  final _laterScroll = ScrollController();
+  final _scrolls = {
+    for (final bucket in EditorialBucket.values) bucket: ScrollController(),
+  };
   final _lists = <EditorialBucket, List<_CardSlot>>{};
   final _resizedOffsets = <EditorialBucket, double>{};
   final _resumed = <EditorialBucket>{};
@@ -51,6 +52,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   bool _refreshingReadings = false;
   String? _requestedDailyEdition;
   (String?, String)? _shownScope;
+  String? _shownBatchId;
   DateTime? _lastEditionCheck;
   bool _foreground = true;
   bool _overlayOpen = false;
@@ -61,8 +63,9 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _feedScroll.addListener(_scheduleSeen);
-    _laterScroll.addListener(_scheduleSeen);
+    for (final scroll in _scrolls.values) {
+      scroll.addListener(_scheduleSeen);
+    }
     _createFeed();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_loadInitial());
@@ -78,6 +81,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     _resizedOffsets.clear();
     _requestedDailyEdition = null;
     _shownScope = null;
+    _shownBatchId = null;
     _lastEditionCheck = null;
     _lastRefillPhase = null;
     _readingPollIds = {};
@@ -107,8 +111,9 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     WidgetsBinding.instance.removeObserver(this);
     _pauseTracking();
     _feed.dispose();
-    _feedScroll.dispose();
-    _laterScroll.dispose();
+    for (final scroll in _scrolls.values) {
+      scroll.dispose();
+    }
     super.dispose();
   }
 
@@ -137,7 +142,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   }
 
   void _checkDayOnReturn() {
-    if (_feed.supportsReserve) {
+    if (_feed.supportsReserve || _feed.supportsBatches) {
       if (!_overlayOpen && !_opening) {
         _feed.queueFeedRefresh(reconcileExpired: true);
       }
@@ -161,6 +166,9 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       _resetPolls();
     }
     _lastRefillPhase = phase;
+    final batchId = _feed.batchId;
+    final changedBatch = _shownBatchId != null && _shownBatchId != batchId;
+    _shownBatchId = batchId;
     final topics = _feed.supportsReserve
         ? (_feed.selectedTopics.toList()..sort())
         : _feed.selectedTopics;
@@ -168,15 +176,29 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       _feed.supportsReserve ? null : _feed.edition,
       topics.join('|'),
     );
-    if (_shownScope != scope) {
-      _shownScope = scope;
+    if (changedBatch) {
+      const bucket = EditorialBucket.feed;
+      _lists.remove(bucket);
+      _resizedOffsets.remove(bucket);
+      _resumed.add(bucket);
+      _lastAnchor.remove(bucket);
+      final scroll = _scrollFor(bucket);
+      if (scroll.hasClients) scroll.jumpTo(0);
+    } else if (_shownScope != scope && !_feed.supportsBatches) {
       _resumed.remove(EditorialBucket.feed);
       _lastAnchor.remove(EditorialBucket.feed);
     }
+    _shownScope = scope;
     setState(() {});
     final notice = _feed.takeNotice();
     if (notice != null) _showNotice(notice);
     _schedulePoll();
+    if (_selected == EditorialBucket.history &&
+        !_feed.loaded(_selected) &&
+        !_feed.loading(_selected) &&
+        _feed.error(_selected) == null) {
+      unawaited(_feed.load(_selected));
+    }
   }
 
   void _showNotice(String message) {
@@ -193,7 +215,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
         !_overlayOpen &&
         !_opening &&
         _selected == EditorialBucket.feed &&
-        _feed.supportsReserve) {
+        (_feed.supportsReserve || _feed.supportsBatches)) {
       _reserveRefresh ??= Timer.periodic(const Duration(minutes: 1), (_) {
         _feed.queueFeedRefresh(reconcileExpired: true);
       });
@@ -300,8 +322,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     }
   }
 
-  ScrollController _scrollFor(EditorialBucket bucket) =>
-      bucket == EditorialBucket.feed ? _feedScroll : _laterScroll;
+  ScrollController _scrollFor(EditorialBucket bucket) => _scrolls[bucket]!;
 
   void _scheduleAfterLayout() {
     if (_layoutScheduled) return;
@@ -378,7 +399,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     if (!_foreground ||
         _opening ||
         _overlayOpen ||
-        !_feed.supportsEditions ||
+        (!_feed.supportsEditions && !_feed.supportsBatches) ||
         !_resumed.contains(_selected) ||
         !_scrollFor(_selected).hasClients) {
       return;
@@ -406,11 +427,11 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     if (_selected == bucket) return;
     _pauseTracking();
     setState(() => _selected = bucket);
-    if (bucket == EditorialBucket.later) {
-      unawaited(_feed.load(bucket));
-    } else {
+    if (bucket == EditorialBucket.feed) {
       _checkDayOnReturn();
       _schedulePoll();
+    } else if (bucket != EditorialBucket.history || !_feed.loaded(bucket)) {
+      unawaited(_feed.load(bucket));
     }
   }
 
@@ -443,9 +464,12 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       if (!mounted) return;
       if (changed) {
         _requestedDailyEdition = null;
-        _resumed.remove(EditorialBucket.feed);
-        _lastAnchor.remove(EditorialBucket.feed);
-        if (_feedScroll.hasClients) _feedScroll.jumpTo(0);
+        if (!_feed.supportsBatches) {
+          _resumed.remove(EditorialBucket.feed);
+          _lastAnchor.remove(EditorialBucket.feed);
+          final scroll = _scrollFor(EditorialBucket.feed);
+          if (scroll.hasClients) scroll.jumpTo(0);
+        }
         unawaited(_loadInitial());
       }
     }
@@ -466,8 +490,13 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       if (previous != (_client.baseUrl, _client.connectionMode)) {
         _pauseTracking();
         _feed.dispose();
-        if (_feedScroll.hasClients) _feedScroll.jumpTo(0);
-        if (_laterScroll.hasClients) _laterScroll.jumpTo(0);
+        for (final scroll in _scrolls.values) {
+          if (scroll.hasClients) scroll.jumpTo(0);
+        }
+        if (_selected == EditorialBucket.history ||
+            _selected == EditorialBucket.favorites) {
+          setState(() => _selected = EditorialBucket.feed);
+        }
         _createFeed();
       }
       await context.read<AuthProvider>().checkStatus();
@@ -531,7 +560,9 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     } finally {
       _opening = false;
       if (mounted) {
-        if (_foreground && !_feed.supportsReserve) _checkDayOnReturn();
+        if (_foreground && !_feed.supportsReserve && !_feed.supportsBatches) {
+          _checkDayOnReturn();
+        }
         _schedulePoll();
         _scheduleSeen();
       }
@@ -544,8 +575,11 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       await auth.checkStatus();
       if (!mounted || auth.needsLogin) return;
     }
-    if (bucket == EditorialBucket.later) {
-      await _feed.load(bucket);
+    if (bucket != EditorialBucket.feed) {
+      await _feed.load(
+        bucket,
+        loadMore: bucket == EditorialBucket.history && _feed.hasHistoryMore,
+      );
     } else if (!_feed.loaded(bucket)) {
       await _loadInitial();
     } else if (_feed.error(bucket) != null ||
@@ -565,6 +599,12 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   @override
   Widget build(BuildContext context) {
     final busy = _feed.sendingFeedback || _feed.changingTopics;
+    final buckets = [
+      EditorialBucket.feed,
+      if (_feed.supportsBatches) EditorialBucket.history,
+      EditorialBucket.later,
+      if (_feed.supportsBatches) EditorialBucket.favorites,
+    ];
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -593,28 +633,39 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
         top: false,
         bottom: false,
         child: IndexedStack(
-          index: _selected.index,
+          index: buckets.indexOf(_selected),
           children: [
-            _buildList(EditorialBucket.feed),
-            _buildList(EditorialBucket.later),
+            for (final bucket in buckets)
+              KeyedSubtree(key: ValueKey(bucket), child: _buildList(bucket)),
           ],
         ),
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _selected.index,
-        onDestinationSelected: (index) =>
-            _select(EditorialBucket.values[index]),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.view_agenda_outlined),
-            selectedIcon: Icon(Icons.view_agenda),
-            label: '信息流',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.bookmark_outline),
-            selectedIcon: Icon(Icons.bookmark),
-            label: '稍后看',
-          ),
+        selectedIndex: buckets.indexOf(_selected),
+        onDestinationSelected: (index) => _select(buckets[index]),
+        destinations: [
+          for (final bucket in buckets)
+            switch (bucket) {
+              EditorialBucket.feed => const NavigationDestination(
+                icon: Icon(Icons.view_agenda_outlined),
+                selectedIcon: Icon(Icons.view_agenda),
+                label: '信息流',
+              ),
+              EditorialBucket.history => const NavigationDestination(
+                icon: Icon(Icons.history),
+                label: '历史',
+              ),
+              EditorialBucket.later => const NavigationDestination(
+                icon: Icon(Icons.bookmark_outline),
+                selectedIcon: Icon(Icons.bookmark),
+                label: '稍后看',
+              ),
+              EditorialBucket.favorites => const NavigationDestination(
+                icon: Icon(Icons.star_border),
+                selectedIcon: Icon(Icons.star),
+                label: '收藏夹',
+              ),
+            },
         ],
       ),
     );
@@ -657,6 +708,22 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                         final item = items[index];
                         final reading = item.reading;
                         final rating = _feed.rating(item.id);
+                        final favorite = _feed.supportsBatches
+                            ? IconButton(
+                                tooltip: item.favorited ? '取消收藏' : '收藏',
+                                onPressed: _feed.favoriting(item.id)
+                                    ? null
+                                    : () => _feed.toggleFavorite(item, bucket),
+                                icon: Icon(
+                                  item.favorited
+                                      ? Icons.star
+                                      : Icons.star_border,
+                                  color: item.favorited
+                                      ? Theme.of(context).colorScheme.primary
+                                      : null,
+                                ),
+                              )
+                            : null;
                         return Padding(
                           key: ValueKey(item.id),
                           padding: const EdgeInsets.only(
@@ -673,6 +740,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                   undo: () => _feed.undo(item.id),
                                   choose: (reason) =>
                                       _feed.selectReason(item.id, reason),
+                                  favorite: favorite,
                                 )
                               : EditorialCard(
                                   item: item,
@@ -685,21 +753,30 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                       : null,
                                   save: _feed.saving(item.id)
                                       ? null
-                                      : () => _feed.toggleSaved(item),
+                                      : () => _feed.toggleSaved(
+                                          item,
+                                          bucket: bucket,
+                                        ),
+                                  favorite: favorite,
                                   like: rating
                                       ? null
                                       : () => _feed.rate(
                                           item.id,
                                           EditorialAction.like,
+                                          bucket: bucket,
                                         ),
                                   dislike: rating
                                       ? null
-                                      : () => _feed.dislike(item.id),
+                                      : () => _feed.dislike(
+                                          item.id,
+                                          bucket: bucket,
+                                        ),
                                   known: rating
                                       ? null
                                       : () => _feed.rate(
                                           item.id,
                                           EditorialAction.known,
+                                          bucket: bucket,
                                         ),
                                   likeKnown:
                                       rating || !_feed.supportsRatingReasons
@@ -707,6 +784,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                       : () => _feed.rate(
                                           item.id,
                                           EditorialAction.likeKnown,
+                                          bucket: bucket,
                                         ),
                                   onMenuVisibility: _setOverlay,
                                 ),
@@ -765,6 +843,13 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     final waiting = isFeed && _feed.waitingForRefill;
     final refill = isFeed ? _feed.refill : null;
     final reserveReady = refill?.reserveReady;
+    final moreLabel = _feed.supportsBatches
+        ? '换一批'
+        : reserveReady != null
+        ? '再来一批'
+        : '再取一批';
+    final moreHistory =
+        bucket == EditorialBucket.history && _feed.hasHistoryMore;
     final canRefillWhileTranscribing =
         isFeed && _feed.canRefillWhileTranscribing;
     final quota = isFeed && _feed.quotaReached;
@@ -773,11 +858,15 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
         ? null
         : !_feed.loaded(bucket)
         ? '正在连接…'
-        : isFeed
-        ? reserveReady == null
-              ? '暂时没有新内容。'
-              : '点击「再来一批」加载推荐。'
-        : '还没有稍后看的内容。';
+        : switch (bucket) {
+            EditorialBucket.feed =>
+              reserveReady == null && !_feed.supportsBatches
+                  ? '暂时没有新内容。'
+                  : '点击「$moreLabel」加载推荐。',
+            EditorialBucket.later => '还没有稍后看的内容。',
+            EditorialBucket.history => '还没有历史推荐。',
+            EditorialBucket.favorites => '还没有收藏内容。',
+          };
     final message =
         error ??
         (submitting && !waiting
@@ -792,7 +881,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
         error == null;
     final showButton =
         !showProgress &&
-        (isFeed || error != null) &&
+        (isFeed || error != null || moreHistory) &&
         (!waiting ||
             canRefillWhileTranscribing ||
             error != null ||
@@ -843,9 +932,9 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                     ? '重试'
                     : quota
                     ? '刷新状态'
-                    : reserveReady != null
-                    ? '再来一批'
-                    : '再取一批',
+                    : moreHistory
+                    ? '加载更多'
+                    : moreLabel,
               ),
             ),
           if (canRefillWhileTranscribing &&
