@@ -451,7 +451,7 @@ void personalEditionTests() {
     await tester.pump(const Duration(minutes: 2));
     expect(feedLoads, 1);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(feedLoads, 2);
     expect(find.text('原因可选'), findsOneWidget);
@@ -893,7 +893,7 @@ void personalEditionTests() {
     expect(find.text('Card original'), findsNothing);
   });
 
-  testWidgets('edition polling stops after 100 checks without a refill loop', (
+  testWidgets('edition polling stops after 120 checks without a refill loop', (
     tester,
   ) async {
     var loads = 0;
@@ -916,20 +916,87 @@ void personalEditionTests() {
     );
     await tester.pump();
     await tester.pump();
-    for (var i = 0; i < 103; i++) {
-      await tester.pump(const Duration(seconds: 10));
+    for (var i = 0; i < 120; i++) {
+      await tester.pump(Duration(milliseconds: i < 15 ? 1999 : 4999));
+      expect(loads, i + 2);
+      await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
     }
+    await tester.pump(const Duration(seconds: 15));
     expect(refills, 1);
-    expect(loads, 102);
+    expect(loads, 122);
     expect(find.text('查看准备进度'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     await tester.tap(find.text('查看准备进度'));
     await tester.pump();
     await tester.pump();
-    expect(loads, 103);
+    expect(loads, 123);
     expect(refills, 1);
   });
+
+  testWidgets(
+    'offers one manual refill while background transcripts continue',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final post = Completer<http.Response>();
+      final refills = <Map<String, dynamic>>[];
+      var loads = 0;
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.url.path.endsWith('/refill')) {
+            refills.add(jsonDecode(request.body) as Map<String, dynamic>);
+            return post.future;
+          }
+          if (request.method != 'GET') return _json({'ok': true});
+          loads++;
+          return _json({
+            ..._edition([
+              _item('a'),
+              if (loads >= 2) _item('b'),
+              if (loads >= 4) _item('c'),
+            ], state: 'refilling'),
+            'refill': {
+              'phase': loads <= 2 ? 'transcribing' : 'reviewing',
+              if (loads <= 2) 'can_refill': true,
+            },
+          });
+        }),
+      );
+      await tester.pumpWidget(
+        Provider.value(
+          value: client,
+          child: const MaterialApp(home: EditorialHomeView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final first = find.text('Card a');
+      final position = tester.getRect(first);
+      final manual = find.widgetWithText(OutlinedButton, '再取一批');
+      expect(manual, findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('Card b'), findsOneWidget);
+      expect(tester.getRect(first), position);
+      await tester.tap(manual);
+      await tester.tap(manual);
+      await tester.pump(const Duration(seconds: 2));
+      expect(loads, 2);
+      expect(refills, [
+        {'after': 'b', 'manual': true, 'while_transcribing': true},
+      ]);
+      post.complete(_json({'state': 'refilling'}, 202));
+      await tester.pumpAndSettle();
+      expect(manual, findsNothing);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('Card c'), findsOneWidget);
+      expect(tester.getRect(first), position);
+      expect(refills, hasLength(1));
+    },
+  );
 
   testWidgets('keeps visible cards and pauses phase checks in the background', (
     tester,
@@ -957,6 +1024,7 @@ void personalEditionTests() {
     final card = find.text('Card existing');
     final rect = tester.getRect(card);
     expect(find.text('还有 3 条视频正在转写'), findsOneWidget);
+    expect(find.text('再取一批'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pump(const Duration(seconds: 30));
@@ -969,7 +1037,7 @@ void personalEditionTests() {
       'refill': {'phase': 'reviewing'},
     };
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(find.text('正在审阅候选内容…'), findsOneWidget);
     expect(tester.getRect(card), rect);
@@ -978,7 +1046,7 @@ void personalEditionTests() {
       ..._edition([], state: 'refilling'),
       'refill': {'phase': 'quota', 'pending_transcripts': 4},
     };
-    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(find.text('当日审阅额度已用完，明天可以继续。'), findsOneWidget);
     expect(find.text('正在审阅候选内容…'), findsNothing);
@@ -1061,7 +1129,7 @@ void personalEditionTests() {
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
     expect(find.text('正在准备内容…'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(refills, [
       {'manual': false},

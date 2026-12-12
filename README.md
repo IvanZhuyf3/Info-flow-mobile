@@ -11,7 +11,7 @@ Info Flow backend URL, including any reverse proxy prefix. The phone must be
 able to reach the Windows host through its system network (for example, through
 the phone's ZeroTier connection).
 
-Info Flow 0.3.3 opens on **信息流**. Each card starts with the original title,
+Info Flow opens on **信息流**. Each card starts with the original title,
 followed by the recommendation summary, attribution, topic and video length
 when available. Both the original title and summary wrap in full.
 Tap a card to open the original in its platform app or in an external
@@ -30,11 +30,14 @@ as they become available.
 The daily edition starts with up to eight cards, including eligible
 unread items. At the end of the list, tap **再取一批** to request more.
 While a batch is preparing, the footer shows its current phase and any
-remaining video transcriptions. The app checks batch progress every ten seconds
-for up to 100 foreground checks. Use **查看准备进度** to check again after
-that window. Existing cards stay in place during checks and remain available if
-a refresh fails. When the daily review allowance is exhausted, the footer
-shows when fetching is available again.
+remaining video transcriptions. In 0.3.4, the first 15 foreground checks are
+two seconds apart. Later checks run every five seconds during preparation and
+every ten seconds during transcription, up to 120 checks. Newly published
+cards appear as the batch progresses. If the backend allows it, **再取一批**
+remains available while videos transcribe in the background. Use
+**查看准备进度** after automatic checks pause. Existing cards stay in place
+during checks and remain available if a refresh fails. The footer shows when
+the daily review allowance is exhausted.
 The **主题** button opens an optional multi-select of broad topics.
 
 Swipe right to like. Swipe left in either **信息流** or **稍后看** to record

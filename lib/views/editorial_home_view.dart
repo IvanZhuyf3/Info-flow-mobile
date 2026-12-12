@@ -25,8 +25,8 @@ class EditorialHomeView extends StatefulWidget {
 class _EditorialHomeViewState extends State<EditorialHomeView>
     with WidgetsBindingObserver {
   static const _listTop = 12.0;
-  static const _pollBudget = 100;
-  static const _pollInterval = Duration(seconds: 10);
+  static const _pollBudget = 120;
+  static const _quickPolls = 15;
   static const _readingPollBudget = 12;
   static const _readingPollInterval = Duration(seconds: 30);
   late final ApiClient _client = context.read<ApiClient>();
@@ -43,6 +43,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   Timer? _readingPoll;
   Timer? _visibilityTimer;
   int _pollsRemaining = 0;
+  int _quickPollsRemaining = 0;
+  EditorialRefillPhase? _lastRefillPhase;
   int _readingPollsRemaining = 0;
   Set<String> _readingPollIds = {};
   bool _refreshingReadings = false;
@@ -76,12 +78,13 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     _requestedDailyEdition = null;
     _shownScope = null;
     _lastEditionCheck = null;
+    _lastRefillPhase = null;
     _readingPollIds = {};
     _readingPollsRemaining = 0;
   }
 
   Future<void> _loadInitial({bool checkingDay = false}) async {
-    if (!checkingDay) _pollsRemaining = _pollBudget;
+    if (!checkingDay) _resetPolls();
     final feed = _feed;
     final count = await feed.load(EditorialBucket.feed);
     if (!mounted || !identical(feed, _feed) || count == null) return;
@@ -91,7 +94,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
           feed.canStartDailyRefill &&
           _requestedDailyEdition != feed.edition) {
         _requestedDailyEdition = feed.edition;
-        _pollsRemaining = _pollBudget;
+        _resetPolls();
         await feed.requestRefill(manual: false);
       }
     }
@@ -144,6 +147,11 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
 
   void _onFeedChanged() {
     if (!mounted) return;
+    final phase = _feed.refill?.phase;
+    if (phase == EditorialRefillPhase.collecting && phase != _lastRefillPhase) {
+      _resetPolls();
+    }
+    _lastRefillPhase = phase;
     final scope = (_feed.edition, _feed.selectedTopics.join('|'));
     if (_shownScope != scope) {
       _shownScope = scope;
@@ -171,19 +179,32 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
         _opening ||
         _selected != EditorialBucket.feed ||
         _pollsRemaining == 0 ||
-        _poll != null ||
         _feed.submittingRefill ||
         _feed.changingTopics ||
         _feed.loading(EditorialBucket.feed) ||
         _feed.error(EditorialBucket.feed) != null ||
         !_feed.waitingForRefill) {
+      _poll?.cancel();
+      _poll = null;
       return;
     }
-    _poll = Timer(_pollInterval, () {
+    if (_poll != null) return;
+    final seconds = _quickPollsRemaining > 0
+        ? 2
+        : _feed.refill?.phase == EditorialRefillPhase.transcribing
+        ? 10
+        : 5;
+    _poll = Timer(Duration(seconds: seconds), () {
       _poll = null;
       _pollsRemaining--;
+      if (_quickPollsRemaining > 0) _quickPollsRemaining--;
       unawaited(_feed.load(EditorialBucket.feed, checkingProgress: true));
     });
+  }
+
+  void _resetPolls() {
+    _pollsRemaining = _pollBudget;
+    _quickPollsRemaining = _quickPolls;
   }
 
   void _scheduleCooldownWake() {
@@ -335,7 +356,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   }
 
   Future<void> _more() async {
-    _pollsRemaining = _pollBudget;
+    _resetPolls();
     await _feed.requestRefill(manual: true);
     _schedulePoll();
   }
@@ -487,13 +508,17 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     } else if (!_feed.loaded(bucket)) {
       await _loadInitial();
     } else if (_feed.error(bucket) != null ||
-        _feed.waitingForRefill ||
+        (_feed.waitingForRefill && !_feed.canRefillWhileTranscribing) ||
         _feed.quotaReached) {
-      _pollsRemaining = _pollBudget;
-      await _feed.load(bucket, checkingProgress: true);
+      await _checkRefillProgress();
     } else {
       await _more();
     }
+  }
+
+  Future<void> _checkRefillProgress() async {
+    _resetPolls();
+    await _feed.load(EditorialBucket.feed, checkingProgress: true);
   }
 
   @override
@@ -697,6 +722,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     final busy = _feed.loading(bucket) || submitting || changingTopics;
     final error = _feed.error(bucket);
     final waiting = isFeed && _feed.waitingForRefill;
+    final canRefillWhileTranscribing =
+        isFeed && _feed.canRefillWhileTranscribing;
     final quota = isFeed && _feed.quotaReached;
     final cooling = isFeed && _feed.refillCooldown > Duration.zero;
     final emptyMessage = !empty
@@ -721,7 +748,10 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     final showButton =
         !showProgress &&
         (isFeed || error != null) &&
-        (!waiting || error != null || _pollsRemaining == 0);
+        (!waiting ||
+            canRefillWhileTranscribing ||
+            error != null ||
+            _pollsRemaining == 0);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(
@@ -754,7 +784,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
               child: Text(
                 _feed.requiresLogin(bucket)
                     ? '重新登录'
-                    : waiting
+                    : waiting && (!canRefillWhileTranscribing || error != null)
                     ? '查看准备进度'
                     : error != null
                     ? '重试'
@@ -762,6 +792,13 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                     ? '刷新状态'
                     : '再取一批',
               ),
+            ),
+          if (canRefillWhileTranscribing &&
+              error == null &&
+              _pollsRemaining == 0)
+            OutlinedButton(
+              onPressed: busy ? null : _checkRefillProgress,
+              child: const Text('查看准备进度'),
             ),
         ],
       ),

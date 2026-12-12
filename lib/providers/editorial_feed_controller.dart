@@ -56,6 +56,7 @@ enum EditorialRefillPhase {
 class EditorialRefill {
   const EditorialRefill({
     required this.phase,
+    this.canRefill = false,
     required this.pendingTranscripts,
     required this.reviewsRemaining,
     required this.retryAfterSeconds,
@@ -74,6 +75,7 @@ class EditorialRefill {
 
     return EditorialRefill(
       phase: phase,
+      canRefill: value['can_refill'] == true,
       pendingTranscripts: count('pending_transcripts'),
       reviewsRemaining: count('reviews_remaining'),
       retryAfterSeconds: count('retry_after_seconds'),
@@ -83,6 +85,7 @@ class EditorialRefill {
   }
 
   final EditorialRefillPhase phase;
+  final bool canRefill;
   final int pendingTranscripts;
   final int reviewsRemaining;
   final int retryAfterSeconds;
@@ -284,10 +287,18 @@ class EditorialFeedApi {
     }
   }
 
-  Future<void> refill(String? after, {bool? manual}) async {
+  Future<void> refill(
+    String? after, {
+    bool? manual,
+    bool whileTranscribing = false,
+  }) async {
     final response = await _client.post(
       '/info-flow/refill',
-      body: {'after': ?after, 'manual': ?manual},
+      body: {
+        'after': ?(whileTranscribing ? (after ?? '') : after),
+        'manual': ?manual,
+        if (whileTranscribing) 'while_transcribing': true,
+      },
     );
     if (response['ok'] == false) {
       throw const FormatException('Refill was rejected');
@@ -459,6 +470,10 @@ class EditorialFeedController extends ChangeNotifier {
       _saving.isNotEmpty;
   bool get waitingForRefill =>
       refill?.phase.isActive ?? (status == EditorialFeedStatus.refilling);
+  bool get canRefillWhileTranscribing =>
+      refill?.phase == EditorialRefillPhase.transcribing &&
+      refill?.canRefill == true &&
+      refillCooldown == Duration.zero;
   bool get refilling => _refilling || waitingForRefill;
   bool get canStartDailyRefill =>
       supportsEditions &&
@@ -625,8 +640,10 @@ class EditorialFeedController extends ChangeNotifier {
 
   Future<void> requestRefill({required bool manual}) async {
     const bucket = EditorialBucket.feed;
+    final whileTranscribing = manual && canRefillWhileTranscribing;
     if (_disposed ||
-        refilling ||
+        _refilling ||
+        (waitingForRefill && !whileTranscribing) ||
         loading(bucket) ||
         quotaReached ||
         refillCooldown > Duration.zero) {
@@ -635,7 +652,7 @@ class EditorialFeedController extends ChangeNotifier {
     _refilling = true;
     notifyListeners();
     try {
-      if (!supportsEditions && manual) {
+      if (!supportsEditions && manual && !whileTranscribing) {
         final count = await load(bucket, checkingProgress: true);
         if (count != 0 ||
             waitingForRefill ||
@@ -647,7 +664,8 @@ class EditorialFeedController extends ChangeNotifier {
       if (_disposed) return;
       await _api.refill(
         manual ? _cursor : null,
-        manual: supportsEditions ? manual : null,
+        manual: supportsEditions || whileTranscribing ? manual : null,
+        whileTranscribing: whileTranscribing,
       );
       if (!_disposed) await load(bucket, checkingProgress: true);
     } catch (error) {
