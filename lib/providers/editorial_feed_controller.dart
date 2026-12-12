@@ -35,6 +35,61 @@ enum DislikeReason {
 
 enum EditorialFeedStatus { ready, refilling, idle, unavailable }
 
+enum EditorialRefillPhase {
+  idle,
+  collecting,
+  ranking,
+  evidence,
+  transcribing,
+  reviewing,
+  ready,
+  empty,
+  quota,
+  unavailable;
+
+  bool get isActive => switch (this) {
+    collecting || ranking || evidence || transcribing || reviewing => true,
+    _ => false,
+  };
+}
+
+class EditorialRefill {
+  const EditorialRefill({
+    required this.phase,
+    required this.pendingTranscripts,
+    required this.reviewsRemaining,
+    required this.retryAfterSeconds,
+    required this.added,
+    required this.target,
+  });
+
+  static EditorialRefill? fromJson(Object? value) {
+    if (value is! Map<String, dynamic>) return null;
+    final phase = EditorialRefillPhase.values.asNameMap()[value['phase']];
+    if (phase == null) return null;
+    int count(String key) {
+      final number = value[key];
+      return number is int && number > 0 ? number : 0;
+    }
+
+    return EditorialRefill(
+      phase: phase,
+      pendingTranscripts: count('pending_transcripts'),
+      reviewsRemaining: count('reviews_remaining'),
+      retryAfterSeconds: count('retry_after_seconds'),
+      added: count('added'),
+      target: count('target'),
+    );
+  }
+
+  final EditorialRefillPhase phase;
+  final int pendingTranscripts;
+  final int reviewsRemaining;
+  final int retryAfterSeconds;
+  final int added;
+  final int target;
+}
+
 class EditorialItem {
   const EditorialItem({
     required this.id,
@@ -123,6 +178,7 @@ class EditorialPage {
     required this.resumeId,
     required this.topics,
     required this.selectedTopics,
+    this.refill,
   });
 
   final List<EditorialItem> items;
@@ -131,6 +187,7 @@ class EditorialPage {
   final String? resumeId;
   final List<String> topics;
   final List<String> selectedTopics;
+  final EditorialRefill? refill;
 }
 
 class EditorialFeedApi {
@@ -138,16 +195,25 @@ class EditorialFeedApi {
 
   final ApiClient _client;
 
-  Future<EditorialPage> load(EditorialBucket bucket, {String? after}) async {
+  Future<EditorialPage> load(
+    EditorialBucket bucket, {
+    String? after,
+    bool checkingProgress = false,
+  }) async {
     final cursor = after == null
         ? ''
         : '&after=${Uri.encodeQueryComponent(after)}';
     final json = await _client.get(
       '/info-flow/feed?bucket=${bucket.name}$cursor',
+      retryTransient: !checkingProgress,
     );
     final items = json['items'];
     final status = EditorialFeedStatus.values.asNameMap()[json['state']];
-    if (items is! List || status == null) {
+    final refill = EditorialRefill.fromJson(json['refill']);
+    if (items is! List &&
+        !(json.containsKey('items') &&
+            items == null &&
+            (status != null || refill != null))) {
       throw const FormatException('Unexpected Info Flow feed response');
     }
 
@@ -162,16 +228,17 @@ class EditorialFeedApi {
         value is String && value.isNotEmpty ? value : null;
 
     return EditorialPage(
-      items: items
+      items: (items as List? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(EditorialItem.fromJson)
           .where((item) => item.id.isNotEmpty)
           .toList(),
-      status: status,
+      status: status ?? EditorialFeedStatus.ready,
       edition: nonempty(json['edition']),
       resumeId: nonempty(json['resume_id']),
       topics: strings(json['topics']),
       selectedTopics: strings(json['selected_topics']),
+      refill: refill,
     );
   }
 
@@ -253,6 +320,8 @@ class EditorialFeedController extends ChangeNotifier {
   final _queuedSeen = <EditorialBucket, int>{};
   Future<void> _progressQueue = Future<void>.value();
   EditorialFeedStatus status = EditorialFeedStatus.idle;
+  EditorialRefill? refill;
+  DateTime? _refillRetryAt;
   String? edition;
   final resumeIds = <EditorialBucket, String>{};
   List<String> topics = const [];
@@ -281,6 +350,7 @@ class EditorialFeedController extends ChangeNotifier {
             !loading(bucket) &&
             !requiresLogin(bucket) &&
             (bucket != EditorialBucket.feed || !refilling) &&
+            error(bucket) == null &&
             _cards(bucket).values.any((item) => item.reading?.waiting == true),
       );
 
@@ -300,7 +370,7 @@ class EditorialFeedController extends ChangeNotifier {
     };
     final EditorialPage page;
     try {
-      page = await _api.load(bucket);
+      page = await _api.load(bucket, checkingProgress: true);
     } catch (_) {
       // Keep the displayed cards and retry with the next scheduled refresh.
       return;
@@ -335,7 +405,23 @@ class EditorialFeedController extends ChangeNotifier {
   bool saving(String id) => _saving.contains(id);
   bool get sendingFeedback =>
       _dislikes.isNotEmpty || _rating.isNotEmpty || _saving.isNotEmpty;
-  bool get refilling => _refilling || status == EditorialFeedStatus.refilling;
+  bool get waitingForRefill =>
+      refill?.phase.isActive ?? (status == EditorialFeedStatus.refilling);
+  bool get refilling => _refilling || waitingForRefill;
+  bool get canStartDailyRefill =>
+      supportsEditions &&
+      _feed.isEmpty &&
+      (refill?.phase == EditorialRefillPhase.idle ||
+          (refill == null && status == EditorialFeedStatus.idle)) &&
+      refillCooldown == Duration.zero;
+  bool get quotaReached => refill?.phase == EditorialRefillPhase.quota;
+  Duration get refillCooldown {
+    final remaining = _refillRetryAt?.difference(_now());
+    return remaining == null || remaining.isNegative
+        ? Duration.zero
+        : remaining;
+  }
+
   bool get changingTopics => _changingTopics;
   bool get submittingRefill => _refilling;
   bool get supportsEditions => edition != null;
@@ -346,17 +432,22 @@ class EditorialFeedController extends ChangeNotifier {
     return result;
   }
 
-  Future<int?> load(EditorialBucket bucket) async {
+  Future<int?> load(
+    EditorialBucket bucket, {
+    bool checkingProgress = false,
+  }) async {
     if (_disposed || !_loading.add(bucket)) return null;
     final requestRevision = _feedbackRevision;
-    _errors.remove(bucket);
-    _loggedOut.remove(bucket);
     notifyListeners();
     try {
       final after = bucket == EditorialBucket.feed && !supportsEditions
           ? _cursor
           : null;
-      final page = await _api.load(bucket, after: after);
+      final page = await _api.load(
+        bucket,
+        after: after,
+        checkingProgress: checkingProgress,
+      );
       if (_disposed) return null;
       // Modern pages include all writes completed before this request.
       bool preserve(int? revision) =>
@@ -378,10 +469,26 @@ class EditorialFeedController extends ChangeNotifier {
         resumeIds.remove(bucket);
       }
       if (bucket == EditorialBucket.feed) {
+        final wasWaiting = waitingForRefill;
         status = page.status;
+        refill = page.refill;
+        final retryAfterSeconds = refill?.retryAfterSeconds ?? 0;
+        _refillRetryAt = retryAfterSeconds > 0
+            ? _now().add(Duration(seconds: retryAfterSeconds))
+            : null;
         if (page.edition != null) {
-          _feed.clear();
-          _cursor = null;
+          final scopeChanged =
+              edition != page.edition ||
+              !listEquals(selectedTopics, page.selectedTopics);
+          final keepItems =
+              checkingProgress ||
+              wasWaiting ||
+              waitingForRefill ||
+              page.items.isEmpty;
+          if (scopeChanged || !keepItems) {
+            _feed.clear();
+            _cursor = null;
+          }
           edition = page.edition;
           topics = page.topics;
           selectedTopics = page.selectedTopics;
@@ -411,19 +518,13 @@ class EditorialFeedController extends ChangeNotifier {
           ..clear()
           ..addAll(next);
       }
+      _errors.remove(bucket);
+      _loggedOut.remove(bucket);
       _loaded.add(bucket);
       return page.items.length;
     } catch (error) {
       if (_disposed) return null;
-      if (error is ApiException && error.statusCode == 401) {
-        _loggedOut.add(bucket);
-      }
-      _errors[bucket] = switch (error) {
-        ApiException(statusCode: 401) => '请重新登录后重试。',
-        ApiException(statusCode: 404 || 405 || 501) ||
-        FormatException() => '当前后端版本不支持 Info Flow 信息流。请检查连接设置或更新后端。',
-        _ => '无法加载内容，请检查连接后重试。',
-      };
+      _setError(bucket, error);
       return null;
     } finally {
       if (!_disposed) {
@@ -433,23 +534,55 @@ class EditorialFeedController extends ChangeNotifier {
     }
   }
 
+  void _setError(EditorialBucket bucket, Object error) {
+    if (error is ApiException && error.statusCode == 401) {
+      _loggedOut.add(bucket);
+    } else {
+      _loggedOut.remove(bucket);
+    }
+    final hasItems = _cards(bucket).isNotEmpty;
+    _errors[bucket] = switch (error) {
+      ApiException(statusCode: 401) => '会话已失效，请重新登录。',
+      ApiException(statusCode: 403) => '后端拒绝访问，请检查连接权限。',
+      ApiException(statusCode: 404 || 405 || 501) =>
+        '当前后端版本不支持 Info Flow 信息流。请检查连接设置或更新后端。',
+      ApiException(statusCode: 429) => '请求过于频繁，请稍后重试。',
+      ApiException() => '后端暂时无法处理请求，请稍后重试。',
+      FormatException() => '后端返回的信息流数据无法读取，请重试。',
+      TimeoutException() => hasItems ? '刷新超时，已加载的内容仍可浏览。' : '后端响应超时，请重试。',
+      _ => hasItems ? '暂时无法刷新，已加载的内容仍可浏览。' : '无法连接后端，请检查连接后重试。',
+    };
+  }
+
   Future<void> requestRefill({required bool manual}) async {
-    if (_disposed || refilling) return;
+    const bucket = EditorialBucket.feed;
+    if (_disposed ||
+        refilling ||
+        loading(bucket) ||
+        quotaReached ||
+        refillCooldown > Duration.zero) {
+      return;
+    }
     _refilling = true;
     notifyListeners();
     try {
       if (!supportsEditions && manual) {
-        final count = await load(EditorialBucket.feed);
-        if (count != 0 || status == EditorialFeedStatus.refilling) return;
+        final count = await load(bucket, checkingProgress: true);
+        if (count != 0 ||
+            waitingForRefill ||
+            quotaReached ||
+            refillCooldown > Duration.zero) {
+          return;
+        }
       }
       if (_disposed) return;
       await _api.refill(
         manual ? _cursor : null,
         manual: supportsEditions ? manual : null,
       );
-      if (!_disposed) await load(EditorialBucket.feed);
-    } catch (_) {
-      _notice = '无法补充内容，请稍后重试。';
+      if (!_disposed) await load(bucket, checkingProgress: true);
+    } catch (error) {
+      if (!_disposed) _setError(bucket, error);
     } finally {
       _refilling = false;
       if (!_disposed) notifyListeners();
@@ -472,6 +605,8 @@ class EditorialFeedController extends ChangeNotifier {
       _cursor = null;
       _loaded.remove(EditorialBucket.feed);
       status = EditorialFeedStatus.idle;
+      refill = null;
+      _refillRetryAt = null;
       return true;
     } catch (_) {
       _notice = '主题更新失败，请稍后重试。';

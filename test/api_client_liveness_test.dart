@@ -60,4 +60,27 @@ void main() {
       expect(calls, 1);
     });
   }
+
+  test(
+    'distinguishes HTTP authorization, timeout, and non-API replies',
+    () async {
+      var handler = (http.Request _) async => http.Response('{}', 401);
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) => handler(request)),
+      );
+      expect(
+        await client.probeConnection(),
+        BackendConnectionStatus.authenticationRequired,
+      );
+      handler = (_) async => http.Response('{}', 403);
+      expect(await client.probeConnection(), BackendConnectionStatus.forbidden);
+      handler = (_) async => throw TimeoutException('no response');
+      expect(await client.probeConnection(), BackendConnectionStatus.timedOut);
+      handler = (_) async => http.Response('<html>backend proxy</html>', 200);
+      expect(
+        await client.probeConnection(),
+        BackendConnectionStatus.unexpectedResponse,
+      );
+    },
+  );
 }

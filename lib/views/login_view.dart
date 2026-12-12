@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
 import '../providers/auth_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_chrome.dart';
@@ -127,17 +128,26 @@ class _LoginViewState extends State<LoginView> {
   }
 
   Future<void> _login() async {
+    if (_submitting) return;
     setState(() {
       _submitting = true;
       _error = null;
     });
-    final ok = await context.read<AuthProvider>().login(
+    final result = await context.read<AuthProvider>().login(
       _passwordController.text,
     );
     if (!mounted) return;
     setState(() {
       _submitting = false;
-      if (!ok) _error = '密码错误或无法连接后端。';
+      _error = switch (result) {
+        LoginResult.signedIn => null,
+        LoginResult.invalidPassword => '密码错误，请重试。',
+        LoginResult.forbidden => '后端拒绝了登录请求，请检查连接权限。',
+        LoginResult.rateLimited => '登录尝试过于频繁，请稍后重试。',
+        LoginResult.serverUnavailable => '后端暂时无法登录，请稍后重试。',
+        LoginResult.timedOut => '登录请求超时，请重试。',
+        LoginResult.unreachable => '无法连接后端，请检查连接设置。',
+      };
     });
   }
 }

@@ -253,7 +253,7 @@ class _SettingsViewState extends State<SettingsView> {
         return;
       }
     }
-    final ok = await client.checkHealth(
+    final status = await client.probeConnection(
       overrideScheme: parsed.scheme,
       overrideHost: parsed.host,
       overridePort: parsed.port,
@@ -264,8 +264,16 @@ class _SettingsViewState extends State<SettingsView> {
     if (!mounted) return;
     setState(() {
       _testing = false;
-      _testOk = ok;
-      _testResult = ok ? '后端连接成功！' : '无法连接后端，请检查地址和端口';
+      _testOk = status == BackendConnectionStatus.reachable;
+      _testResult = switch (status) {
+        BackendConnectionStatus.reachable => '后端连接成功！',
+        BackendConnectionStatus.authenticationRequired => '后端已连接，请登录。',
+        BackendConnectionStatus.forbidden => '后端已连接，但拒绝了访问。',
+        BackendConnectionStatus.unexpectedResponse => '收到异常响应，请检查后端地址或稍后重试。',
+        BackendConnectionStatus.invalidAddress => '请输入有效的后端地址和端口。',
+        BackendConnectionStatus.timedOut => '后端响应超时，请重试。',
+        BackendConnectionStatus.unreachable => '无法连接后端，请检查地址和端口。',
+      };
     });
   }
 

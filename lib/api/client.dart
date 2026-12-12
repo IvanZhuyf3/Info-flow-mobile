@@ -11,6 +11,16 @@ import '../services/tailnet_service.dart';
 
 enum ConnectionMode { direct, tailscale }
 
+enum BackendConnectionStatus {
+  reachable,
+  authenticationRequired,
+  forbidden,
+  unexpectedResponse,
+  invalidAddress,
+  timedOut,
+  unreachable,
+}
+
 class ApiClient {
   static const String _schemeKey = 'api_scheme';
   static const String _hostKey = 'api_host';
@@ -247,13 +257,17 @@ class ApiClient {
     return headers;
   }
 
-  Future<Map<String, dynamic>> get(String path, {int? timeout}) async {
+  Future<Map<String, dynamic>> get(
+    String path, {
+    int? timeout,
+    bool retryTransient = true,
+  }) async {
     final uri = apiUri(path);
-    final res = await _getWithRetry(
-      uri,
-      headers: _headers(),
-      timeout: Duration(seconds: timeout ?? 10),
-    );
+    final headers = _headers();
+    final limit = Duration(seconds: timeout ?? 10);
+    final res = await (retryTransient
+        ? _getWithRetry(uri, headers: headers, timeout: limit)
+        : _request('GET', uri, headers: headers, timeout: limit));
     _captureSession(res);
     if (res.statusCode == 401) clearSession();
     if (res.statusCode >= 400) throw ApiException(res.statusCode, res.body);
@@ -383,6 +397,22 @@ class ApiClient {
     int? overridePort,
     String? overrideBasePath,
     ConnectionMode? overrideConnectionMode,
+  }) async =>
+      await probeConnection(
+        overrideScheme: overrideScheme,
+        overrideHost: overrideHost,
+        overridePort: overridePort,
+        overrideBasePath: overrideBasePath,
+        overrideConnectionMode: overrideConnectionMode,
+      ) ==
+      BackendConnectionStatus.reachable;
+
+  Future<BackendConnectionStatus> probeConnection({
+    String? overrideScheme,
+    String? overrideHost,
+    int? overridePort,
+    String? overrideBasePath,
+    ConnectionMode? overrideConnectionMode,
   }) async {
     try {
       var nextScheme = _normalizeScheme(overrideScheme ?? _scheme);
@@ -405,6 +435,9 @@ class ApiClient {
       }
       final h = _normalizeHost(nextHost);
       final p = overridePort ?? _port;
+      if (h.isEmpty || p < 1 || p > 65535) {
+        return BackendConnectionStatus.invalidAddress;
+      }
       final prefix = nextBasePath.isEmpty ? '/api' : '/$nextBasePath/api';
       final uri = Uri(
         scheme: nextScheme,
@@ -430,9 +463,23 @@ class ApiClient {
           mode: selectedMode,
         );
       }
-      return res.statusCode == 200;
+      if (res.statusCode == 200 && res.body.trim().isNotEmpty) {
+        _decodeMap(res.body);
+        return BackendConnectionStatus.reachable;
+      }
+      return switch (res.statusCode) {
+        401 => BackendConnectionStatus.authenticationRequired,
+        403 => BackendConnectionStatus.forbidden,
+        _ => BackendConnectionStatus.unexpectedResponse,
+      };
+    } on TimeoutException {
+      return BackendConnectionStatus.timedOut;
+    } on FormatException {
+      return BackendConnectionStatus.unexpectedResponse;
+    } on ArgumentError {
+      return BackendConnectionStatus.invalidAddress;
     } catch (_) {
-      return false;
+      return BackendConnectionStatus.unreachable;
     }
   }
 

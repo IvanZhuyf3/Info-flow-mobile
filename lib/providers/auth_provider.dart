@@ -1,6 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+
 import '../api/client.dart';
 import '../api/auth_api.dart';
+
+enum LoginResult {
+  signedIn,
+  invalidPassword,
+  forbidden,
+  rateLimited,
+  serverUnavailable,
+  timedOut,
+  unreachable,
+}
 
 class AuthProvider extends ChangeNotifier {
   final AuthApi _authApi;
@@ -22,28 +35,37 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
     try {
       final status = await _authApi.status();
-      _authEnabled = status['enabled'] == true;
-      _authenticated = status['authenticated'] != false;
-      _needsLogin = _authEnabled && !_authenticated;
-    } catch (_) {
-      _needsLogin = false;
-    }
+      if (status['enabled'] case final bool enabled) {
+        _authEnabled = enabled;
+        _authenticated = !enabled || status['authenticated'] == true;
+        _needsLogin = _authEnabled && !_authenticated;
+      }
+    } catch (_) {}
     _loading = false;
     notifyListeners();
   }
 
-  Future<bool> login(String password) async {
+  Future<LoginResult> login(String password) async {
     try {
       final result = await _authApi.login(password);
       if (result['ok'] == true) {
         _authenticated = true;
         _needsLogin = false;
         notifyListeners();
-        return true;
+        return LoginResult.signedIn;
       }
-      return false;
-    } catch (_) {
-      return false;
+      return result['ok'] == false
+          ? LoginResult.invalidPassword
+          : LoginResult.serverUnavailable;
+    } catch (error) {
+      return switch (error) {
+        ApiException(statusCode: 401) => LoginResult.invalidPassword,
+        ApiException(statusCode: 403) => LoginResult.forbidden,
+        ApiException(statusCode: 429) => LoginResult.rateLimited,
+        ApiException() || FormatException() => LoginResult.serverUnavailable,
+        TimeoutException() => LoginResult.timedOut,
+        _ => LoginResult.unreachable,
+      };
     }
   }
 
