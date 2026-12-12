@@ -7,6 +7,7 @@ import '../providers/editorial_feed_controller.dart';
 import 'cover_image.dart';
 
 const editorialCardGap = 10.0;
+const _unreviewedStatus = '未审阅 · 阅读版不可用';
 
 class EditorialCardMetrics {
   EditorialCardMetrics(BuildContext context, double width)
@@ -22,6 +23,10 @@ class EditorialCardMetrics {
       ),
       metaStyle = Theme.of(context).textTheme.labelMedium!.copyWith(
         color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+      statusStyle = Theme.of(context).textTheme.labelMedium!.copyWith(
+        color: Theme.of(context).colorScheme.tertiary,
+        fontWeight: FontWeight.w600,
       ),
       reasonColumns = switch (MediaQuery.textScalerOf(context).scale(1)) {
         > 2.5 => 1,
@@ -42,6 +47,7 @@ class EditorialCardMetrics {
   final TextStyle titleStyle;
   final TextStyle summaryStyle;
   final TextStyle metaStyle;
+  final TextStyle statusStyle;
   final int reasonColumns;
   final bool withImage;
   final double _width;
@@ -70,6 +76,9 @@ class EditorialCardMetrics {
         _width - 2 * horizontalPadding - (hasImage ? imageWidth + imageGap : 0);
     final contentHeight =
         _measure(_title(item), titleStyle, contentWidth) +
+        (item.unreviewed
+            ? 5 + _measure(_unreviewedStatus, statusStyle, contentWidth)
+            : 0) +
         (item.summary.isEmpty
             ? 0
             : 5 + _measure(item.summary, summaryStyle, contentWidth)) +
@@ -344,6 +353,10 @@ class EditorialCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(_title(item), style: metrics.titleStyle),
+                          if (item.unreviewed) ...[
+                            const SizedBox(height: 5),
+                            Text(_unreviewedStatus, style: metrics.statusStyle),
+                          ],
                           if (item.summary.isNotEmpty) ...[
                             const SizedBox(height: 5),
                             Text(item.summary, style: metrics.summaryStyle),

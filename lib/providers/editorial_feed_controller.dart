@@ -124,11 +124,13 @@ class EditorialItem {
     this.duration = 0,
     this.reading,
     this.canCreateReading = false,
+    this.unreviewed = false,
   });
 
   factory EditorialItem.fromJson(Map<String, dynamic> json) {
     String read(String key) => json[key]?.toString().trim() ?? '';
     final duration = json['duration'];
+    final unreviewed = json['unreviewed'] == true;
     return EditorialItem(
       id: read('id'),
       title: read('title'),
@@ -147,9 +149,12 @@ class EditorialItem {
       duration: duration is num && duration.isFinite && duration > 0
           ? duration.toInt()
           : 0,
-      reading: Reading.fromJson(json['reading']),
+      reading: unreviewed ? null : Reading.fromJson(json['reading']),
       canCreateReading:
-          read('platform') == 'bilibili' && json['can_create_reading'] == true,
+          !unreviewed &&
+          read('platform') == 'bilibili' &&
+          json['can_create_reading'] == true,
+      unreviewed: unreviewed,
     );
   }
 
@@ -170,6 +175,7 @@ class EditorialItem {
   final int duration;
   final Reading? reading;
   final bool canCreateReading;
+  final bool unreviewed;
 
   bool get hasDislike =>
       disliked || (known && reason == DislikeReason.known.name);
@@ -220,8 +226,9 @@ class EditorialItem {
     reason: reason ?? this.reason,
     topic: topic,
     duration: duration,
-    reading: reading,
+    reading: unreviewed ? null : reading,
     canCreateReading: canCreateReading,
+    unreviewed: unreviewed,
   );
 }
 
@@ -563,6 +570,8 @@ class EditorialFeedController extends ChangeNotifier {
   }
 
   Future<void> checkReading(String id) async {
+    final item = _item(id, EditorialBucket.feed);
+    if (item == null || !item.canCreateReading || item.unreviewed) return;
     await _checkReadingStatuses({id}, manual: true);
   }
 

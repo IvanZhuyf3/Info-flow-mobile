@@ -49,6 +49,101 @@ Widget _app(ApiClient client) => Provider.value(
 
 void main() {
   test(
+    'unreviewed cards drop conflicting reading metadata and creation flags',
+    () {
+      for (final status in ['pending', 'deferred', 'ready', 'failed']) {
+        final item = EditorialItem.fromJson({
+          ..._item(
+            'unreviewed',
+            eligible: true,
+            reading: {..._ready, 'status': status},
+          ),
+          'unreviewed': true,
+          'summary': '原视频简介',
+        });
+        final updated = item.withFeedback(saved: true);
+        expect(updated.unreviewed, isTrue);
+        expect(updated.reading, isNull);
+        expect(updated.canCreateReading, isFalse);
+        expect(updated.summary, '原视频简介');
+      }
+    },
+  );
+
+  testWidgets('unreviewed video keeps original playback on a narrow screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final requests = <String>[];
+    final client = ApiClient(
+      directClientFactory: () => MockClient((request) async {
+        requests.add('${request.method} ${request.url.path}');
+        return _json({
+          'state': 'ready',
+          'items': [
+            {
+              ..._item(
+                'untouched',
+                eligible: true,
+                reading: {'status': 'pending'},
+              ),
+              'unreviewed': true,
+              'summary': '原视频简介',
+            },
+          ],
+        });
+      }),
+    );
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const bilibili = MethodChannel('io.infoflow.personal/bilibili');
+    final nativeCalls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(bilibili, (call) async {
+      nativeCalls.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(bilibili, null));
+    await tester.pumpWidget(
+      Provider.value(
+        value: client,
+        child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: const EditorialHomeView(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final title = find.text('Card untouched');
+    final status = find.text('未审阅 · 阅读版不可用');
+    final intro = find.text('原视频简介');
+    expect(
+      tester.getTopLeft(status).dy,
+      greaterThan(tester.getTopLeft(title).dy),
+    );
+    expect(tester.getTopLeft(status).dy, lessThan(tester.getTopLeft(intro).dy));
+    expect(find.byTooltip('生成阅读版'), findsNothing);
+    expect(find.byTooltip('阅读版生成中，点击查看进度'), findsNothing);
+    expect(find.byTooltip('阅读版'), findsNothing);
+    expect(find.byTooltip('加入稍后看'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 31));
+    expect(requests, ['GET /api/info-flow/feed']);
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    expect(nativeCalls.single.method, 'openVideo');
+    expect(nativeCalls.single.arguments, {'url': _source});
+    expect(find.byType(ReaderWebView), findsNothing);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  test(
     'managed polling uses at most thirty IDs and includes later history pages',
     () async {
       final checks = <List<String>>[];

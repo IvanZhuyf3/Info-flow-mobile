@@ -804,6 +804,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
   }
 
   Widget? _readingAction(EditorialItem item) {
+    if (item.unreviewed) return null;
     final reading = item.reading;
     if (reading != null && ContentLauncher.canRead(reading)) {
       return IconButton(

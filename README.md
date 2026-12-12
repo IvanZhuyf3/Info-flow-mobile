@@ -11,9 +11,10 @@ Info Flow backend URL, including any reverse proxy prefix. The phone must be
 able to reach the Windows host through its system network (for example, through
 the phone's ZeroTier connection).
 
-Info Flow opens on **信息流**. Each card starts with the original title,
-followed by the recommendation summary, attribution, topic and video length
-when available. Both the original title and summary wrap in full.
+Info Flow opens on **信息流**. Each card starts with the original title.
+Reviewed cards show the recommendation summary. Cards also display
+attribution, topic and video length when available. The title and summary
+wrap in full.
 Tap a card to open the original in its platform app or in an external
 browser. Bilibili links prefer the official Android app and preserve the
 canonical part and timestamp. The app keeps its place when you return. When
@@ -26,6 +27,10 @@ there. Once ready, **阅读版** opens the article inside Info Flow with the
 existing backend session. The original video remains accessible from the card.
 The app also checks pending readings every 30 seconds in the foreground, up
 to 12 times. Reading status updates in place across every list.
+
+An unreviewed video displays **未审阅 · 阅读版不可用** below its title.
+The card keeps the original description when available and still opens the
+original video and supports the usual actions.
 
 With the 0.3.6 backend, tap **换一批** to request up to ten recommendations.
 The existing batch remains in place until the first card of a new batch arrives.
