@@ -7,7 +7,6 @@ import '../providers/editorial_feed_controller.dart';
 import 'cover_image.dart';
 
 const editorialCardGap = 10.0;
-const _unreviewedStatus = '未审阅 · 阅读版不可用';
 
 class EditorialCardMetrics {
   EditorialCardMetrics(BuildContext context, double width)
@@ -72,13 +71,12 @@ class EditorialCardMetrics {
 
   double height(EditorialItem item) {
     final hasImage = withImage && item.imageUrl.isNotEmpty;
+    final status = _reviewStatus(item);
     final contentWidth =
         _width - 2 * horizontalPadding - (hasImage ? imageWidth + imageGap : 0);
     final contentHeight =
         _measure(_title(item), titleStyle, contentWidth) +
-        (item.unreviewed
-            ? 5 + _measure(_unreviewedStatus, statusStyle, contentWidth)
-            : 0) +
+        (status != null ? 5 + _measure(status, statusStyle, contentWidth) : 0) +
         (item.summary.isEmpty
             ? 0
             : 5 + _measure(item.summary, summaryStyle, contentWidth)) +
@@ -115,6 +113,12 @@ class EditorialCardMetrics {
 }
 
 String _title(EditorialItem item) => item.title.isEmpty ? '未命名内容' : item.title;
+
+String? _reviewStatus(EditorialItem item) {
+  if (item.unreviewed) return '未审阅 · 阅读版不可用';
+  if (item.descriptionOnly) return '仅据简介审阅';
+  return null;
+}
 
 String _duration(int seconds) {
   if (seconds == 0) return '';
@@ -327,6 +331,7 @@ class EditorialCard extends StatelessWidget {
       item.topic,
     ].where((text) => text.isNotEmpty).join(' · ');
     final duration = _duration(item.duration);
+    final status = _reviewStatus(item);
     final actionsEnabled = like != null || dislike != null || known != null;
     final card = Card.outlined(
       margin: EdgeInsets.zero,
@@ -353,9 +358,9 @@ class EditorialCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(_title(item), style: metrics.titleStyle),
-                          if (item.unreviewed) ...[
+                          if (status != null) ...[
                             const SizedBox(height: 5),
-                            Text(_unreviewedStatus, style: metrics.statusStyle),
+                            Text(status, style: metrics.statusStyle),
                           ],
                           if (item.summary.isNotEmpty) ...[
                             const SizedBox(height: 5),

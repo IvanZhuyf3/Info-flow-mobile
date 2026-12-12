@@ -125,17 +125,19 @@ class EditorialItem {
     this.reading,
     this.canCreateReading = false,
     this.unreviewed = false,
+    this.descriptionOnly = false,
   });
 
   factory EditorialItem.fromJson(Map<String, dynamic> json) {
     String read(String key) => json[key]?.toString().trim() ?? '';
     final duration = json['duration'];
     final unreviewed = json['unreviewed'] == true;
+    final platform = read('platform');
     return EditorialItem(
       id: read('id'),
       title: read('title'),
       url: read('url'),
-      platform: read('platform'),
+      platform: platform,
       author: read('author'),
       summary: read('summary'),
       imageUrl: read('image_url'),
@@ -149,12 +151,16 @@ class EditorialItem {
       duration: duration is num && duration.isFinite && duration > 0
           ? duration.toInt()
           : 0,
-      reading: unreviewed ? null : Reading.fromJson(json['reading']),
+      reading: unreviewed || platform == 'youtube'
+          ? null
+          : Reading.fromJson(json['reading']),
       canCreateReading:
           !unreviewed &&
-          read('platform') == 'bilibili' &&
+          platform == 'bilibili' &&
           json['can_create_reading'] == true,
       unreviewed: unreviewed,
+      descriptionOnly:
+          platform == 'youtube' && json['description_only'] == true,
     );
   }
 
@@ -176,6 +182,7 @@ class EditorialItem {
   final Reading? reading;
   final bool canCreateReading;
   final bool unreviewed;
+  final bool descriptionOnly;
 
   bool get hasDislike =>
       disliked || (known && reason == DislikeReason.known.name);
@@ -226,9 +233,10 @@ class EditorialItem {
     reason: reason ?? this.reason,
     topic: topic,
     duration: duration,
-    reading: unreviewed ? null : reading,
+    reading: unreviewed || platform == 'youtube' ? null : reading,
     canCreateReading: canCreateReading,
     unreviewed: unreviewed,
+    descriptionOnly: descriptionOnly,
   );
 }
 

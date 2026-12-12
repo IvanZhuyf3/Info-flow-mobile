@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openbiliclaw_app/models/delight.dart';
 import 'package:openbiliclaw_app/models/recommendation.dart';
@@ -52,6 +53,103 @@ void main() {
   });
 
   group('native launch parity', () {
+    test('builds only the canonical HTTPS YouTube watch URL', () {
+      for (final url in [
+        'https://www.youtube.com/watch?v=Ab9-efgh_jK&si=discard',
+        'https://youtu.be/Ab9-efgh_jK',
+        'https://m.youtube.com/shorts/Ab9-efgh_jK',
+      ]) {
+        expect(
+          ContentLauncher.buildLaunchUris(
+            sourcePlatform: 'youtube',
+            contentId: '',
+            contentUrl: url,
+          ).single.toString(),
+          'https://www.youtube.com/watch?v=Ab9-efgh_jK',
+        );
+      }
+      expect(
+        ContentLauncher.buildLaunchUris(
+          sourcePlatform: 'youtube',
+          contentId: 'youtube:Ab9-efgh_jK',
+          contentUrl: 'https://example.com/watch?v=Ab9-efgh_jK',
+        ).single.toString(),
+        'https://www.youtube.com/watch?v=Ab9-efgh_jK',
+      );
+    });
+
+    test('rejects untrusted sources of a YouTube video ID', () {
+      for (final url in [
+        'https://notyoutube.com/watch?v=Ab9-efgh_jK',
+        'https://youtube.com.example.com/watch?v=Ab9-efgh_jK',
+        'https://name@www.youtube.com/watch?v=Ab9-efgh_jK',
+        'https://www.youtube.com:8080/watch?v=Ab9-efgh_jK',
+        'https://www.youtube.com/watch?v=Ab9-efgh_jK&v=abcdefghijk',
+        'http://www.youtube.com/watch?v=Ab9-efgh_jK',
+        'https://www.youtube.com/redirect?v=Ab9-efgh_jK',
+        'vnd.youtube://www.youtube.com/watch?v=Ab9-efgh_jK',
+      ]) {
+        expect(
+          ContentLauncher.buildLaunchUris(
+            sourcePlatform: 'youtube',
+            contentId: 'youtube:Ab9-efgh_jK?x=1',
+            contentUrl: url,
+          ),
+          isEmpty,
+          reason: url,
+        );
+      }
+    });
+
+    testWidgets(
+      'Android prefers NouTube and falls back to the HTTPS watch URL',
+      (tester) async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const youtube = MethodChannel('io.infoflow.personal/youtube');
+        const external = MethodChannel('plugins.flutter.io/url_launcher');
+        final calls = <String>[];
+        const url = 'https://www.youtube.com/watch?v=Ab9-efgh_jK';
+        var installed = true;
+        var channelAvailable = true;
+        messenger.setMockMethodCallHandler(youtube, (call) async {
+          expect(call.method, 'openVideo');
+          expect(call.arguments, {'url': url});
+          calls.add('NouTube');
+          if (!channelAvailable) throw MissingPluginException();
+          return installed;
+        });
+        messenger.setMockMethodCallHandler(external, (call) async {
+          expect(call.method, 'launch');
+          expect(call.arguments['url'], url);
+          expect(call.arguments['useWebView'], isFalse);
+          calls.add('external');
+          return true;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(youtube, null));
+        addTearDown(() => messenger.setMockMethodCallHandler(external, null));
+
+        Future<bool> open() => ContentLauncher.open(
+          sourcePlatform: 'youtube',
+          contentId: 'youtube:Ab9-efgh_jK',
+        );
+
+        expect(await open(), isTrue);
+        expect(calls, ['NouTube']);
+
+        calls.clear();
+        installed = false;
+        expect(await open(), isTrue);
+        expect(calls, ['NouTube', 'external']);
+
+        calls.clear();
+        channelAvailable = false;
+        expect(await open(), isTrue);
+        expect(calls, ['NouTube', 'external']);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
     test('Bilibili external launch retains part and reader timestamp', () {
       final uris = ContentLauncher.buildLaunchUris(
         sourcePlatform: 'bilibili',
@@ -92,7 +190,8 @@ void main() {
       final uris = ContentLauncher.buildLaunchUris(
         sourcePlatform: 'xiaohongshu',
         contentId: 'note123',
-        contentUrl: 'https://www.xiaohongshu.com/explore/note123?xsec_token=abc%2B123&xsec_source=pc_search',
+        contentUrl:
+            'https://www.xiaohongshu.com/explore/note123?xsec_token=abc%2B123&xsec_source=pc_search',
       );
 
       expect(uris, hasLength(2));

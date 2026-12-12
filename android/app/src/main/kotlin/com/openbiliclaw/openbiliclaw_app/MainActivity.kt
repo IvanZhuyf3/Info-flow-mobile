@@ -30,6 +30,22 @@ class MainActivity : FlutterActivity() {
                 }
                 result.success(openBilibiliVideo(uri))
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "io.infoflow.personal/youtube")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "openVideo") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val uri = call.argument<String>("url")?.let(Uri::parse)
+                if (uri == null || uri.scheme != "https" || uri.encodedAuthority != "www.youtube.com" ||
+                    uri.encodedPath != "/watch" || uri.fragment != null ||
+                    !youtubeVideoQuery.matches(uri.encodedQuery.orEmpty())
+                ) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                result.success(openVideoInPackage(uri, "jp.nonbili.noutube"))
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "io.infoflow.personal/reader")
             .setMethodCallHandler { call, result ->
                 if (call.method != "setSession" && call.method != "clearSession") {
@@ -78,17 +94,16 @@ class MainActivity : FlutterActivity() {
             .encodedQuery(uri.encodedQuery)
             .build()
         val links = if (uri.encodedQuery.isNullOrEmpty()) listOf(appLink, uri) else listOf(uri, appLink)
-        for (link in links) {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, link).setPackage("tv.danmaku.bili"))
-                return true
-            } catch (_: ActivityNotFoundException) {
-                // The app may declare support for only one of these URI schemes.
-            } catch (_: SecurityException) {
-                // Let the caller fall back to the browser when access is denied.
-            }
-        }
-        return false
+        return links.any { openVideoInPackage(it, "tv.danmaku.bili") }
+    }
+
+    private fun openVideoInPackage(uri: Uri, packageName: String): Boolean = try {
+        startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(packageName))
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 
     companion object {
@@ -97,5 +112,6 @@ class MainActivity : FlutterActivity() {
         private val videoPath = Regex("""/video/(?:BV[0-9A-Za-z]{10}|av[0-9]+)""", RegexOption.IGNORE_CASE)
         private val videoPart = Regex("""[1-9][0-9]*""")
         private val videoTime = Regex("""[0-9]+(?:\.[0-9]+)?""")
+        private val youtubeVideoQuery = Regex("""v=[0-9A-Za-z_-]{11}""")
     }
 }

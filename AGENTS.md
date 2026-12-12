@@ -31,7 +31,8 @@ Info Flow uses the Android application ID `io.infoflow.personal`.
 - `lib/models/reading.dart` parses optional artifact metadata on content responses.
 - `lib/services/content_launcher.dart` keeps the reader and original playback entry points separate.
 - Android Bilibili video launches use a validated canonical HTTPS URI and the `io.infoflow.personal/bilibili` channel in `MainActivity` to try package `tv.danmaku.bili`, then fall back to an external HTTPS launch. Reader timestamps override the URL timestamp while preserving its valid part number.
-- `lib/views/reader_web_view.dart` loads a single authenticated artifact using `ApiClient.apiUri` on the system network. Android's `MainActivity` installs and expires the scoped WebView session cookie.
+- Android YouTube video launches use a validated HTTPS watch URI and the `io.infoflow.personal/youtube` channel in `MainActivity` to try NouTube (`jp.nonbili.noutube`) before an external HTTPS launch.
+- `lib/views/reader_web_view.dart` loads a single authenticated artifact. In direct mode, Android's `MainActivity` installs and expires a scoped WebView session cookie. In embedded Tailscale mode, `lib/services/tailnet_reading.dart` fetches the HTML and bounded PNG, JPEG, and WebP assets with the `ApiClient` session. WebView renders the static result from memory.
 
 ## Info Flow Android feed
 
@@ -42,6 +43,7 @@ Info Flow uses the Android application ID `io.infoflow.personal`.
 - `lib/views/editorial_home_view.dart` restores `resume_id`, records a substantially visible center card after scrolling settles, and hands originals to ContentLauncher. It schedules up to 120 foreground GETs. The first 15 use two-second intervals, then five seconds during preparation or ten seconds while transcribing. The footer offers a manual progress check after the automatic window. When `refill.can_refill` is true during transcription, manual fetching can proceed while ongoing progress checks remain available. The controller submits `while_transcribing` for that request.
 - When `refill.reserve_ready` is present, the footer shows the reserve count and recommendations enter the feed through manual requests. Foreground checks every minute and on resume reconcile expired cards while preserving feedback edits that are sending or failed. Same-topic date changes preserve the reading position. Successful opens and ratings use a read-only refresh. Older servers retain the edition bootstrap and the legacy refill footer.
 - `lib/widgets/editorial_card.dart` measures each card's slot to fit the original title and summary and the optional reason panel. It also defines the actions and reason chips shared between the feed and watch-later list.
+- YouTube cards with `description_only` show 「仅据简介审阅」 and have no reading action.
 - Dislike reasons persist in the card's checked button. Saving a reason closes the editor, and opening or closing an existing editor does not write feedback. Keep the session's pre-dislike rating for undo and keep failed writes editable in place.
 - A ready `item.reading` artifact opens through `ContentLauncher.openReading`. When a Bilibili item advertises `can_create_reading`, the same button starts or retries a reading, or checks its progress. Only opening the ready artifact records a reading action.
 - The controller polls eligible pending or deferred readings by item ID, in groups of up to 30, and merges statuses across all lists. Legacy readings use bounded foreground list refreshes that merge only reading metadata.

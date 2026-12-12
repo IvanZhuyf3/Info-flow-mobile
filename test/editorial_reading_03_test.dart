@@ -48,6 +48,85 @@ Widget _app(ApiClient client) => Provider.value(
 );
 
 void main() {
+  testWidgets(
+    'YouTube shows the review evidence and keeps playback available',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const id = 'youtube:Ab9-efgh_jK';
+      const url = 'https://www.youtube.com/watch?v=Ab9-efgh_jK';
+      final payload = {
+        ..._item(id, eligible: true, platform: 'youtube', reading: _ready),
+        'url': url,
+        'title': 'YouTube 视频原题',
+        'summary': '依据简介撰写的推荐词',
+        'description_only': true,
+      };
+      final item = EditorialItem.fromJson(payload).withFeedback(saved: true);
+      expect(item.descriptionOnly, isTrue);
+      expect(item.unreviewed, isFalse);
+      expect(item.reading, isNull);
+      expect(item.canCreateReading, isFalse);
+      final client = ApiClient(
+        directClientFactory: () => MockClient(
+          (_) async => _json({
+            'state': 'ready',
+            'items': [payload],
+          }),
+        ),
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const youtube = MethodChannel('io.infoflow.personal/youtube');
+      final nativeCalls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(youtube, (call) async {
+        nativeCalls.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(youtube, null));
+      await tester.pumpWidget(
+        Provider.value(
+          value: client,
+          child: MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: const EditorialHomeView(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final title = find.text('YouTube 视频原题');
+      final status = find.text('仅据简介审阅');
+      final summary = find.text('依据简介撰写的推荐词');
+      expect(find.text('YouTube'), findsOneWidget);
+      expect(
+        tester.getTopLeft(status).dy,
+        greaterThan(tester.getTopLeft(title).dy),
+      );
+      expect(
+        tester.getTopLeft(status).dy,
+        lessThan(tester.getTopLeft(summary).dy),
+      );
+      expect(find.text('未审阅 · 阅读版不可用'), findsNothing);
+      expect(find.byTooltip('生成阅读版'), findsNothing);
+      expect(find.byTooltip('阅读版'), findsNothing);
+      expect(find.byTooltip('加入稍后看'), findsOneWidget);
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+      expect(nativeCalls.single.method, 'openVideo');
+      expect(nativeCalls.single.arguments, {'url': url});
+      expect(find.byType(ReaderWebView), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   test(
     'unreviewed cards drop conflicting reading metadata and creation flags',
     () {

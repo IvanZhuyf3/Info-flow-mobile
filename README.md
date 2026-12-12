@@ -9,7 +9,8 @@ Info Flow builds alongside OpenBiliClaw under the separate application ID
 `io.infoflow.personal`. In Settings, use a direct connection and enter the
 Info Flow backend URL, including any reverse proxy prefix. The phone must be
 able to reach the Windows host through its system network (for example, through
-the phone's ZeroTier connection).
+the phone's ZeroTier connection). A Tailscale-enabled Windows host also works
+with the Android client's **内置 Tailscale** mode and its tailnet address.
 
 Info Flow opens on **信息流**. Each card starts with the original title.
 Reviewed cards show the recommendation summary. Cards also display
@@ -21,12 +22,18 @@ canonical part and timestamp. The app keeps its place when you return. When
 you reopen Info Flow, it can resume at the most recent item you viewed or
 opened on a compatible backend.
 
+YouTube videos open in NouTube on Android when it is installed. Otherwise,
+Android opens the HTTPS watch link with its usual app or browser. Cards
+reviewed using only the YouTube description show **仅据简介审阅** below the title.
+
 For an eligible Bilibili video, use **生成阅读版** in the card's reading slot.
 The status button checks progress on tap, and failed requests can be retried
 there. Once ready, **阅读版** opens the article inside Info Flow with the
 existing backend session. The original video remains accessible from the card.
 The app also checks pending readings every 30 seconds in the foreground, up
 to 12 times. Reading status updates in place across every list.
+With embedded Tailscale, the app fetches the article and its supported
+screenshots through the authenticated connection before displaying the page.
 
 An unreviewed video displays **未审阅 · 阅读版不可用** below its title.
 The card keeps the original description when available and still opens the

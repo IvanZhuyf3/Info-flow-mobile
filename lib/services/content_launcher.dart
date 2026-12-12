@@ -133,10 +133,12 @@ class ContentLauncher {
       final uri = bilibiliVideoUri(id, contentUrl, initialPosition);
       if (uri != null) {
         try {
-          if (await const MethodChannel('io.infoflow.personal/bilibili')
-                  .invokeMethod<bool>('openVideo', {'url': uri.toString()}) ==
-              true)
+          if (await const MethodChannel(
+                'io.infoflow.personal/bilibili',
+              ).invokeMethod<bool>('openVideo', {'url': uri.toString()}) ==
+              true) {
             return true;
+          }
         } catch (_) {
           // Missing client or platform support falls through to HTTPS.
         }
@@ -170,6 +172,23 @@ class ContentLauncher {
       fallbackId: fallbackId,
       initialPosition: initialPosition,
     )) {
+      if (source == 'youtube' &&
+          isVideo &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          if (await const MethodChannel(
+                'io.infoflow.personal/youtube',
+              ).invokeMethod<bool>('openVideo', {
+                'url': candidate.toString(),
+              }) ==
+              true) {
+            return true;
+          }
+        } catch (_) {
+          // The Android handoff is optional. Let the system open the HTTPS link.
+        }
+      }
       try {
         if (await launchUrl(candidate, mode: LaunchMode.externalApplication)) {
           return true;
@@ -187,8 +206,9 @@ class ContentLauncher {
     if (!RegExp(
       r'^(?:BV[0-9A-Za-z]{10}|av[0-9]+)$',
       caseSensitive: false,
-    ).hasMatch(id))
+    ).hasMatch(id)) {
       return null;
+    }
     final original = Uri.tryParse(contentUrl);
     final matchingVideo =
         original != null &&
@@ -234,6 +254,10 @@ class ContentLauncher {
       bvid: fallbackId,
     );
     final id = _canonicalId(contentId, fallbackId, source);
+    if (source == 'youtube') {
+      final video = _youtubeVideoUri(id, contentUrl);
+      return [?video];
+    }
     if (source == 'bilibili') {
       final video = bilibiliVideoUri(id, contentUrl, initialPosition);
       if (video != null) {
@@ -264,6 +288,36 @@ class ContentLauncher {
     return candidates;
   }
 
+  static final _youtubeId = RegExp(r'^[0-9A-Za-z_-]{11}$');
+
+  static Uri? _youtubeVideoUri(String id, String contentUrl) {
+    if (!_youtubeId.hasMatch(id)) {
+      final original = Uri.tryParse(contentUrl.trim());
+      if (original == null ||
+          original.scheme != 'https' ||
+          original.port != 443 ||
+          original.userInfo.isNotEmpty) {
+        return null;
+      }
+      final segments = original.pathSegments;
+      if (original.host == 'youtu.be' && segments.length == 1) {
+        id = segments.single;
+      } else if (const {
+        'youtube.com',
+        'www.youtube.com',
+        'm.youtube.com',
+      }.contains(original.host)) {
+        id = switch (segments) {
+          ['watch'] => original.queryParametersAll['v']?.singleOrNull ?? '',
+          ['shorts' || 'live' || 'embed', final videoId] => videoId,
+          _ => '',
+        };
+      }
+    }
+    if (!_youtubeId.hasMatch(id)) return null;
+    return Uri.https('www.youtube.com', '/watch', {'v': id});
+  }
+
   static String _canonicalId(
     String contentId,
     String fallbackId,
@@ -287,20 +341,6 @@ class ContentLauncher {
     if (id.isEmpty) return <Uri>[];
     return switch (source) {
       'bilibili' => [Uri(scheme: 'bilibili', host: 'video', path: '/$id')],
-      'youtube' => [
-        Uri(
-          scheme: 'vnd.youtube',
-          host: 'www.youtube.com',
-          path: '/watch',
-          queryParameters: {'v': id},
-        ),
-        Uri(
-          scheme: 'youtube',
-          host: 'www.youtube.com',
-          path: '/watch',
-          queryParameters: {'v': id},
-        ),
-      ],
       'douyin' => [
         Uri(scheme: 'snssdk1128', host: 'aweme', path: '/detail/$id'),
       ],
@@ -363,7 +403,6 @@ class ContentLauncher {
     if (id.isEmpty) return '';
     return switch (source) {
       'bilibili' => 'https://www.bilibili.com/video/$id',
-      'youtube' => 'https://www.youtube.com/watch?v=$id',
       'douyin' => 'https://www.douyin.com/video/$id',
       'xiaohongshu' => 'https://www.xiaohongshu.com/explore/$id',
       'twitter' => 'https://x.com/i/status/$id',

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:cupertino_http/cupertino_http.dart';
 import 'package:flutter/foundation.dart';
@@ -377,12 +378,22 @@ class ApiClient {
     return _decodeMap(res.body);
   }
 
-  Future<Uint8List> getBytes(Uri uri, {Map<String, String>? headers}) async {
+  Future<Uint8List> getBytes(
+    Uri uri, {
+    Map<String, String>? headers,
+    bool followRedirects = true,
+    int? maxBytes,
+  }) async {
     final res = await _getWithRetry(
       uri,
       headers: {..._headers(), ...?headers},
       timeout: const Duration(seconds: 15),
+      followRedirects: followRedirects,
+      maxBytes: maxBytes,
     );
+    if (!followRedirects && res.statusCode >= 300 && res.statusCode < 400) {
+      throw ApiException(res.statusCode, res.body);
+    }
     _captureSession(res);
     if (res.statusCode == 401) clearSession();
     if (res.statusCode >= 400) throw ApiException(res.statusCode, res.body);
@@ -488,6 +499,8 @@ class ApiClient {
     required Map<String, String> headers,
     required Duration timeout,
     ConnectionMode? mode,
+    bool followRedirects = true,
+    int? maxBytes,
   }) async {
     final selectedMode = mode ?? _connectionMode;
     // A freshly-running mobile tailnet can report its node state before the
@@ -509,6 +522,8 @@ class ApiClient {
           headers: headers,
           timeout: timeout,
           mode: selectedMode,
+          followRedirects: followRedirects,
+          maxBytes: maxBytes,
         );
       } catch (error) {
         final canRetry =
@@ -528,20 +543,37 @@ class ApiClient {
     required Duration timeout,
     String? body,
     ConnectionMode? mode,
+    bool followRedirects = true,
+    int? maxBytes,
   }) {
     final lease = _openClient(mode: mode);
     final abort = Completer<void>();
 
     Future<http.Response> perform() async {
       try {
-        final request = http.AbortableRequest(
-          method,
-          uri,
-          abortTrigger: abort.future,
-        )..headers.addAll(headers);
+        final request =
+            http.AbortableRequest(method, uri, abortTrigger: abort.future)
+              ..followRedirects = followRedirects
+              ..headers.addAll(headers);
         if (body != null) request.body = body;
         final response = await lease.client.send(request);
-        return await http.Response.fromStream(response);
+        if (maxBytes == null) return await http.Response.fromStream(response);
+        final bodyBytes = BytesBuilder(copy: false);
+        await for (final chunk in response.stream) {
+          if (bodyBytes.length + chunk.length > maxBytes) {
+            throw const FormatException('Response exceeds byte limit');
+          }
+          bodyBytes.add(chunk);
+        }
+        return http.Response.bytes(
+          bodyBytes.takeBytes(),
+          response.statusCode,
+          headers: response.headers,
+          request: response.request,
+          isRedirect: response.isRedirect,
+          persistentConnection: response.persistentConnection,
+          reasonPhrase: response.reasonPhrase,
+        );
       } finally {
         // CupertinoClient cannot close while NSURLSession is still active.
         // Keep cleanup on the real operation, including its response body,

@@ -1,5 +1,11 @@
 # Changelog
 
+## Info Flow 0.4.0
+
+- 点击 YouTube 卡片优先打开已安装的 NouTube。唤起失败时交给 Android 打开 YouTube 播放页。
+- 仅根据 YouTube 简介推荐的卡片显示「仅据简介审阅」。
+- Android 使用内置 Tailscale 时可打开阅读版及其 PNG、JPEG 和 WebP 截图。
+
 ## Info Flow 0.3.9
 
 - 未审阅的视频在标题下显示「未审阅 · 阅读版不可用」。原简介、原片播放及其余卡片操作仍可使用。

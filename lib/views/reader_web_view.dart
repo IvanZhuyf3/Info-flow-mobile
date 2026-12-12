@@ -7,6 +7,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../api/client.dart';
 import '../models/reading.dart';
+import '../services/tailnet_reading.dart';
 
 /// Displays HTML and images from one authenticated reading artifact.
 class ReaderWebView extends StatefulWidget {
@@ -70,7 +71,11 @@ class ReaderWebView extends StatefulWidget {
 
 class _ReaderWebViewState extends State<ReaderWebView> {
   static const _channel = MethodChannel('io.infoflow.personal/reader');
-  late final Uri _page = ReaderWebView.pageUri(widget.client, widget.reading);
+  late final Uri _page;
+  late final bool _embedded;
+  late final Uri _displayPage = _embedded
+      ? Uri.https('infoflow-reader.invalid', '/reading/')
+      : _page;
   WebViewController? _controller;
   bool _loading = true;
   bool _openingOriginal = false;
@@ -80,13 +85,19 @@ class _ReaderWebViewState extends State<ReaderWebView> {
   @override
   void initState() {
     super.initState();
+    _page = ReaderWebView.pageUri(widget.client, widget.reading);
+    _embedded = widget.client.usesTailscale;
     unawaited(_load());
   }
 
+  bool get _matchesBackend =>
+      ReaderWebView.pageUri(widget.client, widget.reading) == _page &&
+      widget.client.usesTailscale == _embedded;
+
   Future<void> _load() async {
     final client = widget.client;
-    if (!ReaderWebView.supported || client.usesTailscale) {
-      _fail('阅读版需要通过系统网络直连后端。');
+    if (!ReaderWebView.supported) {
+      _fail('此设备暂不支持阅读版。');
       return;
     }
     if (client.sessionToken.isEmpty) {
@@ -105,7 +116,10 @@ class _ReaderWebViewState extends State<ReaderWebView> {
           onNavigationRequest: _onNavigation,
           onPageFinished: (url) {
             if (mounted &&
-                ReaderWebView.allowsPageNavigation(_page, Uri.tryParse(url))) {
+                ReaderWebView.allowsPageNavigation(
+                  _displayPage,
+                  Uri.tryParse(url),
+                )) {
               setState(() => _loading = false);
             }
           },
@@ -115,7 +129,7 @@ class _ReaderWebViewState extends State<ReaderWebView> {
           onHttpError: (error) {
             final request = error.request;
             if (request != null &&
-                ReaderWebView.allowsPageNavigation(_page, request.uri)) {
+                ReaderWebView.allowsPageNavigation(_displayPage, request.uri)) {
               _fail(
                 error.response?.statusCode == 401
                     ? '阅读版登录已过期，请重新登录。'
@@ -126,8 +140,30 @@ class _ReaderWebViewState extends State<ReaderWebView> {
         ),
       );
       if (!mounted) return;
-      if (ReaderWebView.pageUri(client, widget.reading) != _page) {
+      if (!_matchesBackend) {
         _fail('后端地址已更改，请返回后重新打开。');
+        return;
+      }
+      if (_embedded) {
+        final session = client.sessionToken;
+        final html = await loadTailnetReading(
+          client: client,
+          reading: widget.reading,
+          page: _page,
+          isTimestampLink: (uri) =>
+              ReaderWebView.originalTimestamp(widget.originalBvid, uri) != null,
+        );
+        if (!mounted) return;
+        if (!_matchesBackend || client.sessionToken != session) {
+          _fail('后端连接已更改，请返回后重新打开。');
+          return;
+        }
+        await controller.loadHtmlString(html, baseUrl: _displayPage.toString());
+        if (!mounted) return;
+        setState(() {
+          _controller = controller;
+          _loading = false;
+        });
         return;
       }
       await _channel.invokeMethod<void>('setSession', {
@@ -141,6 +177,8 @@ class _ReaderWebViewState extends State<ReaderWebView> {
       }
       setState(() => _controller = controller);
       await controller.loadRequest(_page);
+    } on ApiException catch (error) {
+      _fail(error.statusCode == 401 ? '阅读版登录已过期，请重新登录。' : '阅读版暂时无法打开。');
     } catch (_) {
       _fail('无法加载阅读版。');
     }
@@ -149,7 +187,7 @@ class _ReaderWebViewState extends State<ReaderWebView> {
   NavigationDecision _onNavigation(NavigationRequest request) {
     final target = Uri.tryParse(request.url);
     if (request.isMainFrame &&
-        ReaderWebView.allowsPageNavigation(_page, target)) {
+        ReaderWebView.allowsPageNavigation(_displayPage, target)) {
       return NavigationDecision.navigate;
     }
     if (request.isMainFrame) {
@@ -172,8 +210,9 @@ class _ReaderWebViewState extends State<ReaderWebView> {
     try {
       final opened = await widget.onOpenOriginal(context, start);
       if (!opened && mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('没有可打开的原视频链接')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('没有可打开的原视频链接')));
       }
     } finally {
       _openingOriginal = false;
