@@ -167,6 +167,12 @@ class EditorialItem {
   final int duration;
   final Reading? reading;
 
+  bool get hasDislike =>
+      disliked || (known && reason == DislikeReason.known.name);
+
+  DislikeReason? get dislikeReason =>
+      hasDislike ? DislikeReason.values.asNameMap()[reason] : null;
+
   EditorialItem withFeedback({
     bool? liked,
     bool? saved,
@@ -348,25 +354,33 @@ typedef _EditorialRating = (EditorialAction, DislikeReason?);
 
 class _DislikeEdit {
   _DislikeEdit(EditorialItem item, this.bucket)
-    : previous = (
-        switch ((item.liked, item.known, item.disliked)) {
-          (true, true, _) => EditorialAction.likeKnown,
-          (true, false, _) => EditorialAction.like,
-          (false, true, _) => EditorialAction.known,
-          (false, false, true) => EditorialAction.dislike,
-          _ => EditorialAction.clear,
-        },
-        item.disliked || (item.known && item.reason == DislikeReason.known.name)
-            ? DislikeReason.values.asNameMap()[item.reason]
-            : null,
-      );
+    : confirmed = _currentRating(item),
+      previous = item.hasDislike
+          ? (item.liked ? EditorialAction.like : EditorialAction.clear, null)
+          : _currentRating(item),
+      reason = item.dislikeReason;
 
   final _EditorialRating previous;
-  final EditorialBucket bucket;
+  _EditorialRating? confirmed;
+  EditorialBucket bucket;
   DislikeReason? reason;
+  bool open = true;
+  bool collapseOnSave = false;
   bool undoing = false;
   bool sending = false;
   bool failed = false;
+
+  static _EditorialRating _currentRating(EditorialItem item) => (
+    switch ((item.hasDislike, item.liked, item.known)) {
+      (true, true, true) => EditorialAction.likeKnown,
+      (true, _, _) => EditorialAction.dislike,
+      (false, true, true) => EditorialAction.likeKnown,
+      (false, true, false) => EditorialAction.like,
+      (false, false, true) => EditorialAction.known,
+      _ => EditorialAction.clear,
+    },
+    item.dislikeReason,
+  );
 
   _EditorialRating get desired {
     if (undoing) return previous;
@@ -511,7 +525,18 @@ class EditorialFeedController extends ChangeNotifier {
   bool loading(EditorialBucket bucket) => _loading.contains(bucket);
   String? error(EditorialBucket bucket) => _errors[bucket];
   bool requiresLogin(EditorialBucket bucket) => _loggedOut.contains(bucket);
-  bool pending(String id) => _dislikes.containsKey(id);
+  bool pending(String id, {EditorialBucket? bucket}) {
+    final edit = _dislikes[id];
+    return edit != null &&
+        edit.open &&
+        (bucket == null || edit.bucket == bucket);
+  }
+
+  bool canCloseDislike(String id) {
+    final edit = _dislikes[id];
+    return edit != null && !edit.sending && !edit.failed && !edit.undoing;
+  }
+
   bool undoingDislike(String id) => _dislikes[id]?.undoing == true;
   bool failedDislike(String id) => _dislikes[id]?.failed == true;
   DislikeReason? dislikeReason(String id) => _dislikes[id]?.reason;
@@ -888,7 +913,30 @@ class EditorialFeedController extends ChangeNotifier {
     EditorialBucket bucket = EditorialBucket.feed,
   }) async {
     final item = _item(id, bucket);
-    if (_disposed || item == null || pending(id) || rating(id)) return;
+    final existing = _dislikes[id];
+    if (_disposed ||
+        item == null ||
+        pending(id, bucket: bucket) ||
+        existing?.sending == true ||
+        rating(id)) {
+      return;
+    }
+    if (existing?.open == true) {
+      existing!.bucket = bucket;
+      notifyListeners();
+      return;
+    }
+    if (item.hasDislike) {
+      final edit = _dislikes.putIfAbsent(id, () => _DislikeEdit(item, bucket));
+      edit
+        ..bucket = bucket
+        ..reason = item.dislikeReason
+        ..confirmed = _DislikeEdit._currentRating(item)
+        ..open = true;
+      _editedDislikes.add(id);
+      notifyListeners();
+      return;
+    }
     final entry = _DislikeEdit(item, bucket);
     _dislikes[id] = entry;
     _editedDislikes.add(id);
@@ -897,9 +945,17 @@ class EditorialFeedController extends ChangeNotifier {
 
   Future<void> selectReason(String id, DislikeReason reason) async {
     final entry = _dislikes[id];
-    if (entry == null || entry.undoing) return;
-    entry.reason = entry.reason == reason ? null : reason;
+    if (entry == null || !entry.open || entry.undoing) return;
+    entry
+      ..reason = reason
+      ..collapseOnSave = true;
     await _sendDislike(id, entry);
+  }
+
+  void closeDislike(String id) {
+    if (!canCloseDislike(id)) return;
+    _dislikes[id]!.open = false;
+    notifyListeners();
   }
 
   Future<void> undo(String id) async {
@@ -924,9 +980,11 @@ class EditorialFeedController extends ChangeNotifier {
     entry.sending = true;
     entry.failed = false;
     notifyListeners();
+    var changed = false;
     try {
       while (!_disposed) {
         final (action, reason) = entry.desired;
+        if ((action, reason) == entry.confirmed) break;
         // Older servers accept basic ratings without reason metadata.
         final wireAction =
             supportsRatingReasons || action != EditorialAction.likeKnown
@@ -941,11 +999,14 @@ class EditorialFeedController extends ChangeNotifier {
             bucket: supportsBatches ? entry.bucket : null,
           );
         } catch (_) {
+          entry.confirmed = null;
           if ((action, reason) != entry.desired) continue;
           entry.failed = true;
           return;
         }
         if (_disposed) return;
+        changed = true;
+        entry.confirmed = (action, reason);
         _applyRating(
           id,
           liked:
@@ -961,11 +1022,17 @@ class EditorialFeedController extends ChangeNotifier {
           reason: wireReason?.name ?? '',
         );
         // Finish the current request before sending the latest edit for this item.
-        if ((action, reason) != entry.desired) continue;
-        if (entry.undoing) _dislikes.remove(id);
-        queueFeedRefresh();
-        return;
+        if ((action, reason) == entry.desired) break;
       }
+      if (_disposed) return;
+      if (entry.undoing) {
+        _dislikes.remove(id);
+      } else if (entry.collapseOnSave) {
+        entry
+          ..collapseOnSave = false
+          ..open = false;
+      }
+      if (changed) queueFeedRefresh();
     } finally {
       entry.sending = false;
       if (!_disposed) notifyListeners();
@@ -1026,6 +1093,7 @@ class EditorialFeedController extends ChangeNotifier {
         _feed.remove(id);
       }
       final liked = liking || (knowing && supportsEditions && priorLike);
+      _dislikes.remove(id);
       _applyRating(id, liked: liked, known: knowing);
       queueFeedRefresh();
     } catch (_) {

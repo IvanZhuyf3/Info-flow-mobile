@@ -213,6 +213,16 @@ void main() {
     await tester.pump(const Duration(minutes: 2));
     expect(find.text('原因可选'), findsOneWidget);
     expect(b, findsOneWidget);
+    final writes = events.length;
+    await tester.tap(find.text('收起'));
+    await tester.pumpAndSettle();
+    expect(find.text('Card b'), findsOneWidget);
+    expect(find.text('✓ 不喜欢'), findsOneWidget);
+    expect(find.text('原因可选'), findsNothing);
+    await tester.tap(find.text('✓ 不喜欢'));
+    await tester.pumpAndSettle();
+    expect(find.text('原因可选'), findsOneWidget);
+    expect(events, hasLength(writes));
     expect(tester.getRect(c), original);
   });
 
@@ -739,7 +749,7 @@ void personalEditionTests() {
   );
 
   test(
-    'undo restores known, combined and previously disliked ratings',
+    'undo restores prior known, restores a persisted combined like, and clears a persisted dislike',
     () async {
       final restore = <Map<String, dynamic>>[];
       final client = ApiClient(
@@ -772,10 +782,8 @@ void personalEditionTests() {
       expect(restore, [
         {'id': 'known', 'action': 'dislike'},
         {'id': 'known', 'action': 'known'},
-        {'id': 'both', 'action': 'dislike'},
-        {'id': 'both', 'action': 'like_known', 'reason': 'known'},
-        {'id': 'disliked', 'action': 'dislike'},
-        {'id': 'disliked', 'action': 'dislike', 'reason': 'quality'},
+        {'id': 'both', 'action': 'like'},
+        {'id': 'disliked', 'action': 'clear'},
       ]);
       expect(
         feed.items(EditorialBucket.later).every((item) => item.saved),
@@ -784,11 +792,12 @@ void personalEditionTests() {
     },
   );
 
-  testWidgets('reason panel survives polling, lifecycle and both tabs', (
+  testWidgets('reason stays readable across polling, tabs, and reload', (
     tester,
   ) async {
     final events = <Map<String, dynamic>>[];
     var disliked = false;
+    String? reason;
     var feedLoads = 0;
     var laterLoads = 0;
     final client = ApiClient(
@@ -797,6 +806,7 @@ void personalEditionTests() {
           final event = jsonDecode(request.body) as Map<String, dynamic>;
           if (event['action'] == 'dislike') {
             disliked = true;
+            reason = event['reason'] as String?;
             events.add(event);
           }
           return _json({'ok': true});
@@ -804,7 +814,11 @@ void personalEditionTests() {
         final later = request.url.queryParameters['bucket'] == 'later';
         if (later) {
           laterLoads++;
-          return _json(_edition([_item('a')]));
+          return _json(
+            _edition([
+              {..._item('a'), 'disliked': disliked, 'reason': reason},
+            ]),
+          );
         }
         feedLoads++;
         return _json(
@@ -850,7 +864,12 @@ void personalEditionTests() {
     await tester.tap(find.text('稍后看'));
     await tester.pumpAndSettle();
     expect(laterLoads, 1);
+    expect(find.text('Card a'), findsOneWidget);
+    expect(find.text('原因可选'), findsNothing);
+    await tester.tap(find.text('✓ 不喜欢'));
+    await tester.pumpAndSettle();
     expect(find.text('原因可选'), findsOneWidget);
+    expect(events, hasLength(1));
     await tester.tap(find.text('内容重复'));
     await tester.pumpAndSettle();
     expect(events.last, {
@@ -860,8 +879,8 @@ void personalEditionTests() {
     });
     await tester.tap(find.text('信息流'));
     await tester.pumpAndSettle();
-    final selected = find.widgetWithText(ChoiceChip, '内容重复');
-    expect(tester.widget<ChoiceChip>(selected).selected, isTrue);
+    expect(find.text('✓ 内容重复'), findsOneWidget);
+    expect(find.text('原因可选'), findsNothing);
     expect(tester.getRect(a), initialA);
     expect(tester.getRect(b), initialB);
 
@@ -874,6 +893,8 @@ void personalEditionTests() {
     await tester.tap(find.text('稍后看'));
     await tester.pumpAndSettle();
     expect(a, findsOneWidget);
+    expect(find.text('✓ 内容重复'), findsOneWidget);
+    expect(find.text('原因可选'), findsNothing);
     expect(find.byTooltip('移出稍后看'), findsOneWidget);
   });
 
@@ -1080,38 +1101,36 @@ void personalEditionTests() {
       expect(tester.getRect(slot), slotBefore);
       expect(tester.getRect(next), nextBefore);
       await tester.tap(find.text('不感兴趣'));
-      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text(insight), findsOneWidget);
+      await tester.tap(find.text('✓ 不感兴趣'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('质量低下'));
-      await tester.pump();
-      expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '不感兴趣'))
-            .selected,
-        isFalse,
-      );
+      await tester.pumpAndSettle();
+      expect(find.text(insight), findsOneWidget);
+      await tester.pump(const Duration(minutes: 2));
+      expect(find.text('✓ 质量低下'), findsOneWidget);
+      expect(find.text('原因可选'), findsNothing);
+      await tester.tap(find.text('✓ 质量低下'));
+      await tester.pumpAndSettle();
       expect(
         tester
             .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '质量低下'))
             .selected,
         isTrue,
       );
-      await tester.pump(const Duration(minutes: 2));
-      expect(find.text('原因可选'), findsOneWidget);
       await tester.tap(find.text('质量低下'));
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '质量低下'))
-            .selected,
-        isFalse,
-      );
+      expect(find.text('✓ 质量低下'), findsOneWidget);
+      expect(find.text('原因可选'), findsNothing);
+      await tester.tap(find.text('✓ 质量低下'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('撤销'));
       await tester.pumpAndSettle();
       expect(events.where((event) => event['action'] == 'dislike'), [
         {'id': 'a', 'action': 'dislike'},
         {'id': 'a', 'action': 'dislike', 'reason': 'uninterested'},
         {'id': 'a', 'action': 'dislike', 'reason': 'quality'},
-        {'id': 'a', 'action': 'dislike'},
       ]);
       expect(events.where((event) => event['action'] == 'clear'), [
         {'id': 'a', 'action': 'clear'},
@@ -1123,10 +1142,15 @@ void personalEditionTests() {
       await tester.drag(find.text(insight), const Offset(-150, 0));
       await tester.pumpAndSettle();
       await tester.tap(find.text('内容重复'));
-      await tester.pump();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('✓ 内容重复'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('已经知道'));
       await tester.pumpAndSettle();
       expect(events.last, {'id': 'a', 'action': 'dislike', 'reason': 'known'});
+      expect(find.text('✓ 已经知道'), findsOneWidget);
+      await tester.tap(find.text('✓ 已经知道'));
+      await tester.pumpAndSettle();
       expect(find.text('原因可选'), findsOneWidget);
       await tester.tap(find.text('撤销'));
       await tester.pumpAndSettle();

@@ -125,6 +125,7 @@ class EditorialDislikeCard extends StatelessWidget {
     required this.undoing,
     required this.retry,
     required this.undo,
+    this.close,
     required this.choose,
     this.favorite,
   });
@@ -134,6 +135,7 @@ class EditorialDislikeCard extends StatelessWidget {
   final bool undoing;
   final VoidCallback? retry;
   final VoidCallback undo;
+  final VoidCallback? close;
   final ValueChanged<DislikeReason> choose;
   final Widget? favorite;
 
@@ -172,6 +174,13 @@ class EditorialDislikeCard extends StatelessWidget {
                     onPressed: undoing ? null : undo,
                     icon: const Icon(Icons.undo, size: 18),
                     label: const Text('撤销'),
+                  ),
+                  TextButton(
+                    onPressed: close,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: const Text('收起'),
                   ),
                   ?favorite,
                 ],
@@ -265,8 +274,10 @@ class EditorialCard extends StatelessWidget {
                 onTap: () => Navigator.pop(sheet, like),
               ),
               ListTile(
-                leading: const Icon(Icons.thumb_down_outlined),
-                title: const Text('不喜欢'),
+                leading: Icon(
+                  item.hasDislike ? Icons.check : Icons.thumb_down_outlined,
+                ),
+                title: Text(item.hasDislike ? _dislikeLabel : '不喜欢'),
                 enabled: dislike != null,
                 onTap: () => Navigator.pop(sheet, dislike),
               ),
@@ -291,6 +302,8 @@ class EditorialCard extends StatelessWidget {
     onMenuVisibility(false);
     if (context.mounted) action?.call();
   }
+
+  String get _dislikeLabel => '✓ ${item.dislikeReason?.label ?? '不喜欢'}';
 
   @override
   Widget build(BuildContext context) {
@@ -390,14 +403,30 @@ class EditorialCard extends StatelessWidget {
                         onPressed: openReading,
                         icon: const Icon(Icons.article_outlined),
                       ),
-                    IconButton(
-                      tooltip: item.liked ? '已喜欢' : '喜欢',
-                      onPressed: item.liked ? null : like,
-                      icon: Icon(
-                        item.liked ? Icons.favorite : Icons.favorite_border,
-                        color: item.liked ? colors.primary : null,
+                    if (item.hasDislike)
+                      Flexible(
+                        child: Semantics(
+                          selected: true,
+                          child: OutlinedButton(
+                            onPressed: dislike,
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                            ),
+                            child: FittedBox(child: Text(_dislikeLabel)),
+                          ),
+                        ),
+                      )
+                    else
+                      IconButton(
+                        tooltip: item.liked ? '已喜欢' : '喜欢',
+                        onPressed: item.liked ? null : like,
+                        icon: Icon(
+                          item.liked ? Icons.favorite : Icons.favorite_border,
+                          color: item.liked ? colors.primary : null,
+                        ),
                       ),
-                    ),
                     IconButton(
                       tooltip: item.saved ? '移出稍后看' : '加入稍后看',
                       onPressed: save,

@@ -44,12 +44,13 @@ every ten seconds during transcription, up to 120 checks. Use
 during checks and remain available if a refresh fails.
 The **主题** button opens an optional multi-select of broad topics.
 
-Swipe right to like. Swipe left on a card to record
-a dislike and show six optional reasons in the same slot for the current
-browsing session. Tap a reason to add or change it, tap the selected reason
-again to return to a generic dislike, or tap **撤销** to restore the previous
-rating. If a write fails, retry from the same panel. The next session uses
-the backend's recommendation list. The long-press and overflow menus include
+Swipe right to like. Swipe left or choose **不喜欢** to register a dislike and
+open its reason panel. Saving a reason restores the original card in the same
+position with a checked reason button. **收起** closes the panel and keeps the
+current reason, including a generic **✓ 不喜欢**. Tap the checked button to
+change the reason or choose **撤销**. Selecting the current reason simply
+closes the panel. If a write fails, retry from the same panel. Cards already
+rated open in their readable layout. The long-press and overflow menus include
 **已懂，想看进阶** and **喜欢且已懂**. Bookmarks are independent of feedback.
 
 The app uses the current backend address and authentication session.

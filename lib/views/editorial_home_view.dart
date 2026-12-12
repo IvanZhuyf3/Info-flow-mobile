@@ -382,7 +382,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
       final visible = math.min(bottom, trailing) - math.max(top, leading);
       if (visible <
               math.min(trailing - leading, position.viewportDimension) * 0.55 ||
-          _feed.pending(slot.id)) {
+          _feed.pending(slot.id, bucket: bucket)) {
         continue;
       }
       final nextDistance = ((leading + trailing) / 2 - center).abs();
@@ -729,7 +729,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                           padding: const EdgeInsets.only(
                             bottom: editorialCardGap,
                           ),
-                          child: _feed.pending(item.id)
+                          child: _feed.pending(item.id, bucket: bucket)
                               ? EditorialDislikeCard(
                                   metrics: metrics,
                                   selected: _feed.dislikeReason(item.id),
@@ -738,6 +738,9 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                       ? () => _feed.retryDislike(item.id)
                                       : null,
                                   undo: () => _feed.undo(item.id),
+                                  close: _feed.canCloseDislike(item.id)
+                                      ? () => _feed.closeDislike(item.id)
+                                      : null,
                                   choose: (reason) =>
                                       _feed.selectReason(item.id, reason),
                                   favorite: favorite,
