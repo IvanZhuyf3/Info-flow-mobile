@@ -12,6 +12,8 @@ able to reach the Windows host through its system network (for example, through
 the phone's ZeroTier connection). A Tailscale-enabled Windows host also works
 with the Android client's **内置 Tailscale** mode and its tailnet address.
 
+Download [Android 0.4.2](https://github.com/IvanZhuyf3/Info-flow-mobile/releases/download/android-v0.4.2/InfoFlow-0.4.2.apk). This release requires a backend that supports known_only.
+
 Info Flow opens on **信息流**. Each card starts with the original title.
 Reviewed cards show the recommendation summary. Cards also display
 attribution, topic and video length when available. The title and summary
