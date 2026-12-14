@@ -684,11 +684,18 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
             final metrics = EditorialCardMetrics(
               context,
               constraints.maxWidth - 2 * side,
+              showFavorite: _feed.supportsBatches,
+              showLikeKnown: _feed.supportsRatingReasons,
             );
             final slots = <_CardSlot>[];
+            final readings = <String, EditorialReadingAction>{};
             var leading = _listTop;
             for (final item in items) {
-              final extent = metrics.height(item) + editorialCardGap;
+              final reading = _readingAction(item);
+              if (reading != null) readings[item.id] = reading;
+              final extent =
+                  metrics.height(item, hasReading: reading != null) +
+                  editorialCardGap;
               slots.add((id: item.id, leading: leading, extent: extent));
               leading += extent;
             }
@@ -707,22 +714,10 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                       (context, index) {
                         final item = items[index];
                         final rating = _feed.rating(item.id);
-                        final favorite = _feed.supportsBatches
-                            ? IconButton(
-                                tooltip: item.favorited ? '取消收藏' : '收藏',
-                                onPressed: _feed.favoriting(item.id)
-                                    ? null
-                                    : () => _feed.toggleFavorite(item, bucket),
-                                icon: Icon(
-                                  item.favorited
-                                      ? Icons.star
-                                      : Icons.star_border,
-                                  color: item.favorited
-                                      ? Theme.of(context).colorScheme.primary
-                                      : null,
-                                ),
-                              )
-                            : null;
+                        final favorite =
+                            !_feed.supportsBatches || _feed.favoriting(item.id)
+                            ? null
+                            : () => _feed.toggleFavorite(item, bucket);
                         return Padding(
                           key: ValueKey(item.id),
                           padding: const EdgeInsets.only(
@@ -730,6 +725,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                           ),
                           child: _feed.pending(item.id, bucket: bucket)
                               ? EditorialDislikeCard(
+                                  item: item,
                                   metrics: metrics,
                                   selected: _feed.dislikeReason(item.id),
                                   undoing: _feed.undoingDislike(item.id),
@@ -748,7 +744,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                   item: item,
                                   metrics: metrics,
                                   open: () => _open(item),
-                                  readingAction: _readingAction(item),
+                                  readingAction: readings[item.id],
                                   save: _feed.saving(item.id)
                                       ? null
                                       : () => _feed.toggleSaved(
@@ -757,6 +753,13 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                         ),
                                   favorite: favorite,
                                   like: rating
+                                      ? null
+                                      : () => _feed.togglePositive(
+                                          item.id,
+                                          EditorialAction.like,
+                                          bucket: bucket,
+                                        ),
+                                  swipeLike: rating
                                       ? null
                                       : () => _feed.rate(
                                           item.id,
@@ -769,22 +772,14 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                           item.id,
                                           bucket: bucket,
                                         ),
-                                  known: rating
-                                      ? null
-                                      : () => _feed.rate(
-                                          item.id,
-                                          EditorialAction.known,
-                                          bucket: bucket,
-                                        ),
                                   likeKnown:
                                       rating || !_feed.supportsRatingReasons
                                       ? null
-                                      : () => _feed.rate(
+                                      : () => _feed.togglePositive(
                                           item.id,
                                           EditorialAction.likeKnown,
                                           bucket: bucket,
                                         ),
-                                  onMenuVisibility: _setOverlay,
                                 ),
                         );
                       },
@@ -803,39 +798,32 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
     );
   }
 
-  Widget? _readingAction(EditorialItem item) {
+  EditorialReadingAction? _readingAction(EditorialItem item) {
     if (item.unreviewed) return null;
     final reading = item.reading;
     if (reading != null && ContentLauncher.canRead(reading)) {
-      return IconButton(
-        tooltip: '阅读版',
-        onPressed: () => _open(item, reading: reading),
-        icon: const Icon(Icons.article_outlined),
+      return (
+        EditorialReadingControl.ready,
+        () => _open(item, reading: reading),
       );
     }
     if (!item.canCreateReading) return null;
 
     final busy = _feed.readingBusy(item.id);
     return switch (reading?.status) {
-      ReadingStatus.pending || ReadingStatus.deferred => IconButton(
-        tooltip: reading!.status == ReadingStatus.deferred
-            ? '阅读版等待处理，点击查看进度'
-            : '阅读版生成中，点击查看进度',
-        onPressed: busy ? null : () => _feed.checkReading(item.id),
-        icon: Icon(
-          reading.status == ReadingStatus.deferred
-              ? Icons.schedule
-              : Icons.timelapse,
-        ),
+      ReadingStatus.pending || ReadingStatus.deferred => (
+        reading!.status == ReadingStatus.deferred
+            ? EditorialReadingControl.deferred
+            : EditorialReadingControl.pending,
+        busy ? null : () => _feed.checkReading(item.id),
       ),
-      null || ReadingStatus.failed => IconButton(
-        tooltip: busy
-            ? '正在请求阅读版'
+      null || ReadingStatus.failed => (
+        busy
+            ? EditorialReadingControl.submitting
             : reading == null
-            ? '生成阅读版'
-            : '重试生成阅读版',
-        onPressed: busy ? null : () => _feed.createReading(item),
-        icon: Icon(reading == null ? Icons.note_add_outlined : Icons.refresh),
+            ? EditorialReadingControl.create
+            : EditorialReadingControl.retry,
+        busy ? null : () => _feed.createReading(item),
       ),
       ReadingStatus.ready => null,
     };

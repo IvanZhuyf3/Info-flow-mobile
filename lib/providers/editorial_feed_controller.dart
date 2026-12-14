@@ -185,10 +185,13 @@ class EditorialItem {
   final bool descriptionOnly;
 
   bool get hasDislike =>
-      disliked || (known && reason == DislikeReason.known.name);
+      disliked || (known && (!liked || reason == DislikeReason.known.name));
 
-  DislikeReason? get dislikeReason =>
-      hasDislike ? DislikeReason.values.asNameMap()[reason] : null;
+  DislikeReason? get dislikeReason {
+    if (!hasDislike) return null;
+    if (known && reason.isEmpty) return DislikeReason.known;
+    return DislikeReason.values.asNameMap()[reason];
+  }
 
   EditorialItem withFeedback({
     bool? liked,
@@ -1142,10 +1145,14 @@ class EditorialFeedController extends ChangeNotifier {
         final (action, reason) = entry.desired;
         if ((action, reason) == entry.confirmed) break;
         // Older servers accept basic ratings without reason metadata.
-        final wireAction =
-            supportsRatingReasons || action != EditorialAction.likeKnown
+        final wireAction = supportsRatingReasons
             ? action
-            : EditorialAction.like;
+            : switch (action) {
+                EditorialAction.likeKnown => EditorialAction.like,
+                EditorialAction.dislike when reason == DislikeReason.known =>
+                  EditorialAction.known,
+                _ => action,
+              };
         final wireReason = supportsRatingReasons ? reason : null;
         try {
           await _api.feedback(
@@ -1220,6 +1227,28 @@ class EditorialFeedController extends ChangeNotifier {
         );
       }
     }
+  }
+
+  Future<void> togglePositive(
+    String id,
+    EditorialAction action, {
+    EditorialBucket bucket = EditorialBucket.feed,
+  }) async {
+    if (action != EditorialAction.like && action != EditorialAction.likeKnown) {
+      throw ArgumentError.value(action, 'action', 'Expected a positive rating');
+    }
+    final item = _item(id, bucket);
+    if (_disposed ||
+        item == null ||
+        (action == EditorialAction.likeKnown && !supportsRatingReasons) ||
+        _dislikes[id]?.sending == true) {
+      return;
+    }
+    final positive = item.known && supportsRatingReasons
+        ? EditorialAction.likeKnown
+        : EditorialAction.like;
+    final selected = item.liked && action == positive;
+    await rate(id, selected ? EditorialAction.clear : action, bucket: bucket);
   }
 
   Future<void> rate(

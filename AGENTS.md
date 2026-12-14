@@ -1,5 +1,14 @@
 # Repository Guidelines
 
+## Info Flow feedback
+
+The editable card lives in lib/widgets/editorial_card.dart. The home view wires
+buttons across all four lists. EditorialFeedController.togglePositive selects,
+changes or clears the current positive rating. Swipes use the separate rate path.
+Keep action labels visible in narrow layouts and preserve independent collection
+flags. Exercise test/editorial_feed_test.dart and test/editorial_reading_03_test.dart
+using an isolated source snapshot under the Android project on E:.
+
 ## Project Structure & Module Organization
 
 This repository is currently a Flutter-client bootstrap. The root contains project guidance (`README.md`, `CONTRIBUTING.md`), licensing, and the GitHub PR template. When the client is imported, keep the Flutter project at the repository root and use the conventional layout:

@@ -43,9 +43,9 @@ With the 0.3.6 backend, tap **换一批** to request up to ten recommendations.
 The existing batch remains in place until the first card of a new batch arrives.
 The app then takes you to the start of that batch. More cards can arrive
 without moving your reading position. **历史** shows all issued batches from
-newest to oldest, with **加载更多** for earlier cards. The star adds a card to
+newest to oldest, with **加载更多** for earlier cards. The **收藏** button adds a card to
 **收藏夹** with twice the weight of a like. Liking the same favorite keeps the total at two. Removing it restores any earlier rating. Ratings and **稍后看** are independent.
-Videos longer than 30 minutes require a manual reading request on the 0.3.8 server. The existing reading slot shows a document with a plus sign when a transcript is available for this request.
+Videos longer than 30 minutes require a manual reading request on the 0.3.8 server. The card shows a labeled reading action once a transcript is available.
 The footer shows how many recommendations the backend has prepared in reserve.
 Older backends retain their existing buttons and lists.
 
@@ -63,8 +63,12 @@ position with a checked reason button. **收起** closes the panel and keeps the
 current reason, including a generic **✓ 不喜欢**. Tap the checked button to
 change the reason or choose **撤销**. Selecting the current reason simply
 closes the panel. If a write fails, retry from the same panel. Cards already
-rated open in their readable layout. The long-press and overflow menus include
-**已懂，想看进阶** and **喜欢且已懂**. Bookmarks are independent of feedback.
+rated open in their readable layout. The action buttons wrap to additional rows in narrow layouts.
+In Android 0.4.1, tap **喜欢** or **喜欢且已懂** to select a rating.
+Tap the checked choice again to clear it or tap the other choice to switch.
+Swiping right preserves an existing positive rating. Both **稍后看** and
+**收藏** stay independent when you clear a rating. These controls are visible
+on cards in the feed, history and both saved lists.
 
 The app uses the current backend address and authentication session.
 Earlier Info Flow backends support basic feedback and manual fetching.
