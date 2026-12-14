@@ -60,19 +60,24 @@ The **主题** button opens an optional multi-select of broad topics.
 Swipe right to like. Swipe left or choose **不喜欢** to register a dislike and
 open its reason panel. Saving a reason restores the original card in the same
 position with a checked reason button. **收起** closes the panel and keeps the
-current reason, including a generic **✓ 不喜欢**. Tap the checked button to
+current reason. Tap the filled thumb or the checked reason to
 change the reason or choose **撤销**. Selecting the current reason simply
 closes the panel. If a write fails, retry from the same panel. Cards already
-rated open in their readable layout. The action buttons wrap to additional rows in narrow layouts.
-In Android 0.4.1, tap **喜欢** or **喜欢且已懂** to select a rating.
-Tap the checked choice again to clear it or tap the other choice to switch.
+rated open in their readable layout. The card toolbar wraps on narrow screens. From left to
+right it offers the reading action (when available), a heart for **喜欢**,
+a thumbs-down for **不喜欢**, a graduation cap for **喜欢且已懂**, a bookmark
+for **稍后看** and a star for **收藏**. A filled icon indicates a selection.
+Tap the selected rating to clear it or tap the other positive rating to switch.
+Hold an icon to see its current action. Releasing after the label appears
+does nothing. Adjust **设置 → 图标长按时长** on this device in steps of 0.1 s
+from 0.2 s to 1.2 s. The default is 0.5 s. Changes save on release.
 Swiping right preserves an existing positive rating. Both **稍后看** and
 **收藏** stay independent when you clear a rating. These controls are visible
 on cards in the feed, history and both saved lists.
 
 The app uses the current backend address and authentication session.
 Earlier Info Flow backends support basic feedback and manual fetching.
-The **连接设置** button can change or test the connection.
+Open **设置** to change or test the connection.
 
 Build a development APK from the repository root with `flutter pub get` and
 `flutter build apk --debug`. The APK is written to

@@ -10,7 +10,13 @@ import 'package:openbiliclaw_app/api/client.dart';
 import 'package:openbiliclaw_app/providers/editorial_feed_controller.dart';
 import 'package:openbiliclaw_app/views/editorial_home_view.dart';
 import 'package:openbiliclaw_app/views/reader_web_view.dart';
+import 'package:openbiliclaw_app/widgets/hold_label_button.dart';
 import 'package:provider/provider.dart';
+
+Finder _cardAction(String label) => find.byWidgetPredicate(
+  (widget) => widget is HoldLabelButton && widget.label == label,
+  description: 'card action "$label"',
+);
 
 const _bvid = 'BV1234567890';
 const _source = 'https://www.bilibili.com/video/$_bvid?p=2';
@@ -114,9 +120,9 @@ void main() {
         lessThan(tester.getTopLeft(summary).dy),
       );
       expect(find.text('未审阅 · 阅读版不可用'), findsNothing);
-      expect(find.text('创建阅读版'), findsNothing);
-      expect(find.text('阅读版'), findsNothing);
-      expect(find.widgetWithText(OutlinedButton, '稍后看'), findsOneWidget);
+      expect(_cardAction('创建阅读版'), findsNothing);
+      expect(_cardAction('阅读版'), findsNothing);
+      expect(_cardAction('稍后看'), findsOneWidget);
       await tester.tap(title);
       await tester.pumpAndSettle();
       expect(nativeCalls.single.method, 'openVideo');
@@ -208,10 +214,10 @@ void main() {
       greaterThan(tester.getTopLeft(title).dy),
     );
     expect(tester.getTopLeft(status).dy, lessThan(tester.getTopLeft(intro).dy));
-    expect(find.text('创建阅读版'), findsNothing);
-    expect(find.text('正在生成阅读版…'), findsNothing);
-    expect(find.text('阅读版'), findsNothing);
-    expect(find.widgetWithText(OutlinedButton, '稍后看'), findsOneWidget);
+    expect(_cardAction('创建阅读版'), findsNothing);
+    expect(_cardAction('正在生成阅读版…'), findsNothing);
+    expect(_cardAction('阅读版'), findsNothing);
+    expect(_cardAction('稍后看'), findsOneWidget);
     await tester.pump(const Duration(seconds: 31));
     expect(requests, ['GET /api/info-flow/feed']);
     await tester.tap(title);
@@ -376,13 +382,13 @@ void main() {
       );
       await tester.pumpWidget(_app(client));
       await tester.pumpAndSettle();
-      final generate = find.text('创建阅读版');
+      final generate = _cardAction('创建阅读版');
       expect(generate, findsOneWidget);
       final card = find.text('Card eligible');
       final position = tester.getRect(card);
       await tester.tap(generate);
       await tester.pumpAndSettle();
-      expect(find.text('正在生成阅读版…'), findsOneWidget);
+      expect(_cardAction('正在生成阅读版…'), findsOneWidget);
       expect(tester.getRect(card), position);
       expect(find.byType(ReaderWebView), findsNothing);
       for (var i = 0; i < 15; i++) {
@@ -390,15 +396,15 @@ void main() {
         await tester.pumpAndSettle();
       }
       expect(reads, 12);
-      await tester.tap(find.text('等待生成阅读版…'));
+      await tester.tap(_cardAction('等待生成阅读版…'));
       await tester.pumpAndSettle();
       expect(reads, 13);
-      await tester.tap(find.text('重试阅读版'));
+      await tester.tap(_cardAction('重试阅读版'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('正在生成阅读版…'));
+      await tester.tap(_cardAction('正在生成阅读版…'));
       await tester.pumpAndSettle();
       expect(reads, 14);
-      expect(find.text('阅读版'), findsOneWidget);
+      expect(_cardAction('阅读版'), findsOneWidget);
       expect(tester.getRect(card), position);
       expect(feedLoads, 1);
       expect(writes, [
@@ -515,7 +521,7 @@ void main() {
       positions[bucket] = tester.getRect(card);
     }
     expect(refillRequests, 0);
-    expect(find.text('阅读版'), findsNothing);
+    expect(_cardAction('阅读版'), findsNothing);
     final initialLoads = Map<String, int>.of(loads);
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -537,7 +543,7 @@ void main() {
         await tester.tap(find.text('信息流'));
         await tester.pumpAndSettle();
       }
-      expect(find.text('阅读版'), findsOneWidget);
+      expect(_cardAction('阅读版'), findsOneWidget);
       expect(tester.getRect(find.text('Card $bucket-4')), positions[bucket]);
       expect(find.text('Card new-$bucket'), findsNothing);
       expect(find.textContaining('Changed'), findsNothing);
@@ -594,10 +600,10 @@ void main() {
     await tester.pumpWidget(_app(client));
     await tester.pumpAndSettle();
     expect(find.text('Card legacy'), findsOneWidget);
-    expect(find.text('阅读版'), findsNothing);
+    expect(_cardAction('阅读版'), findsNothing);
     await tester.scrollUntilVisible(find.text('Card invalid'), 350);
     await tester.pumpAndSettle();
-    expect(find.text('阅读版'), findsNothing);
+    expect(_cardAction('阅读版'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('opens ready articles from both lists and keeps video separate', (
@@ -653,7 +659,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Card later'), findsOneWidget);
       }
-      await tester.tap(find.text('阅读版'));
+      await tester.tap(_cardAction('阅读版'));
       await tester.pumpAndSettle();
       final route = tester.widget<ReaderWebView>(find.byType(ReaderWebView));
       expect(route.client, same(client));
@@ -677,12 +683,12 @@ void main() {
     await tester.drag(find.text('Card later'), const Offset(250, 0));
     await tester.pumpAndSettle();
     expect(events.where((event) => event['action'] == 'like'), hasLength(1));
-    expect(find.text('阅读版'), findsOneWidget);
+    expect(_cardAction('阅读版'), findsOneWidget);
     await tester.drag(find.text('Card later'), const Offset(-250, 0));
     await tester.pumpAndSettle();
     expect(find.text('撤销'), findsOneWidget);
     await tester.tap(find.text('撤销'));
     await tester.pumpAndSettle();
-    expect(find.text('阅读版'), findsOneWidget);
+    expect(_cardAction('阅读版'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }

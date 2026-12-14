@@ -5,8 +5,11 @@
 The editable card lives in lib/widgets/editorial_card.dart. The home view wires
 buttons across all four lists. EditorialFeedController.togglePositive selects,
 changes or clears the current positive rating. Swipes use the separate rate path.
-Keep action labels visible in narrow layouts and preserve independent collection
-flags. Exercise test/editorial_feed_test.dart and test/editorial_reading_03_test.dart
+Keep all actions visible as 48 dp targets with accessible labels and preserve
+independent collection flags. HoldLabelButton owns tap versus hold handling.
+Long presses only reveal the current action. HoldLabelSetting writes the local
+delay via HoldLabelPreferences, loaded at startup. Keep the hold_label tests
+alongside the feedback and layout regressions. Exercise test/editorial_feed_test.dart and test/editorial_reading_03_test.dart
 using an isolated source snapshot under the Android project on E:.
 
 ## Project Structure & Module Organization

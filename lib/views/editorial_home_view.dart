@@ -622,7 +622,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
               icon: const Icon(Icons.tune),
             ),
           IconButton(
-            tooltip: '连接设置',
+            tooltip: '设置',
             onPressed: busy ? null : _settings,
             icon: const Icon(Icons.settings_outlined),
           ),

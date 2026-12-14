@@ -11,7 +11,13 @@ import 'package:openbiliclaw_app/api/client.dart';
 import 'package:openbiliclaw_app/providers/editorial_feed_controller.dart';
 import 'package:openbiliclaw_app/theme/app_theme.dart';
 import 'package:openbiliclaw_app/views/editorial_home_view.dart';
+import 'package:openbiliclaw_app/widgets/hold_label_button.dart';
 import 'package:provider/provider.dart';
+
+Finder _cardAction(String label) => find.byWidgetPredicate(
+  (widget) => widget is HoldLabelButton && widget.label == label,
+  description: 'card action "$label"',
+);
 
 Map<String, dynamic> _item(String id) => {
   'id': id,
@@ -268,7 +274,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('当前后端版本不支持'), findsOneWidget);
-    expect(find.byTooltip('连接设置'), findsOneWidget);
+    expect(find.byTooltip('设置'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
   });
 
@@ -324,7 +330,7 @@ void main() {
     await tester.drag(find.text('Card a'), const Offset(430, 0));
     await tester.pumpAndSettle();
     expect(events.last, {'id': 'a', 'action': 'like'});
-    expect(find.text('✓ 喜欢'), findsOneWidget);
+    expect(_cardAction('撤销喜欢'), findsOneWidget);
     expect(tester.getRect(c), original);
 
     await tester.drag(find.text('Card b'), const Offset(-430, 0));
@@ -346,9 +352,9 @@ void main() {
     await tester.tap(find.text('收起'));
     await tester.pumpAndSettle();
     expect(find.text('Card b'), findsOneWidget);
-    expect(find.text('✓ 不喜欢'), findsOneWidget);
+    expect(_cardAction('修改或撤销不喜欢'), findsOneWidget);
     expect(find.text('原因可选'), findsNothing);
-    await tester.tap(find.text('✓ 不喜欢'));
+    await tester.tap(_cardAction('修改或撤销不喜欢'));
     await tester.pumpAndSettle();
     expect(find.text('原因可选'), findsOneWidget);
     expect(events, hasLength(writes));
@@ -688,7 +694,7 @@ void personalEditionTests() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(find.text('Card c'), findsOneWidget);
-      await tester.tap(find.text('不喜欢').first);
+      await tester.tap(_cardAction('不喜欢').first);
       await tester.pumpAndSettle();
       expect(writes, contains('dislike'));
       expect(find.text('原因可选'), findsOneWidget);
@@ -776,7 +782,7 @@ void personalEditionTests() {
       expect(find.text('Card aged'), findsOneWidget);
       expect(find.text('已备好 0 条'), findsOneWidget);
       final current = find.byKey(const ValueKey('current'));
-      await tester.tap(find.text('不喜欢').first);
+      await tester.tap(_cardAction('不喜欢').first);
       await tester.pumpAndSettle();
       expect(find.text('原因可选'), findsOneWidget);
       final position = tester.getRect(current);
@@ -973,7 +979,7 @@ void personalEditionTests() {
     final b = find.byKey(const ValueKey('b'));
     final initialA = tester.getRect(a);
     final initialB = tester.getRect(b);
-    await tester.tap(find.text('不喜欢').first);
+    await tester.tap(_cardAction('不喜欢').first);
     await tester.pumpAndSettle();
     expect(events.single, {'id': 'a', 'action': 'dislike'});
 
@@ -993,7 +999,7 @@ void personalEditionTests() {
     expect(laterLoads, 1);
     expect(find.text('Card a'), findsOneWidget);
     expect(find.text('原因可选'), findsNothing);
-    await tester.tap(find.text('✓ 不喜欢'));
+    await tester.tap(_cardAction('修改或撤销不喜欢'));
     await tester.pumpAndSettle();
     expect(find.text('原因可选'), findsOneWidget);
     expect(events, hasLength(1));
@@ -1022,7 +1028,7 @@ void personalEditionTests() {
     expect(a, findsOneWidget);
     expect(find.text('✓ 内容重复'), findsOneWidget);
     expect(find.text('原因可选'), findsNothing);
-    expect(find.text('取消稍后看'), findsOneWidget);
+    expect(_cardAction('取消稍后看'), findsOneWidget);
   });
 
   testWidgets('long card text and wrapped actions fit at large text scale', (
@@ -1075,31 +1081,57 @@ void personalEditionTests() {
         lessThan(tester.getBottomRight(card).dy),
       );
     }
-    final actionPositions = <Offset>[];
-    for (final label in ['创建阅读版', '喜欢', '不喜欢', '喜欢且已懂', '稍后看', '收藏']) {
-      final action = find.descendant(
-        of: card,
-        matching: find.widgetWithText(OutlinedButton, label),
-      );
-      final actionRect = tester.getRect(action);
+    const actions = {
+      '创建阅读版': Icons.note_add_outlined,
+      '喜欢': Icons.favorite_border,
+      '不喜欢': Icons.thumb_down_outlined,
+      '喜欢且已懂': Icons.school_outlined,
+      '稍后看': Icons.bookmark_outline,
+      '收藏': Icons.star_border,
+    };
+    for (final (width, rows) in [(360.0, 1), (320.0, 2)]) {
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      await tester.pumpAndSettle();
       final cardRect = tester.getRect(card);
-      expect(actionRect.left, greaterThan(cardRect.left));
-      expect(actionRect.right, lessThan(cardRect.right));
-      expect(actionRect.bottom, lessThan(cardRect.bottom));
-      actionPositions.add(actionRect.topLeft);
-    }
-    expect(
-      actionPositions.map((position) => position.dy).toSet().length,
-      greaterThan(1),
-    );
-    for (var index = 1; index < actionPositions.length; index++) {
-      final previous = actionPositions[index - 1];
-      final current = actionPositions[index];
+      final actionPositions = <Offset>[];
+      for (final MapEntry(key: label, value: icon) in actions.entries) {
+        final action = find.descendant(of: card, matching: _cardAction(label));
+        final actionRect = tester.getRect(action);
+        expect(actionRect.size, const Size(48, 48));
+        expect(actionRect.left, greaterThan(cardRect.left));
+        expect(actionRect.right, lessThan(cardRect.right));
+        expect(actionRect.bottom, lessThan(cardRect.bottom));
+        expect(
+          find.descendant(of: action, matching: find.byIcon(icon)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: card, matching: find.text(label)),
+          findsNothing,
+        );
+        actionPositions.add(actionRect.topLeft);
+      }
       expect(
-        current.dy > previous.dy ||
-            (current.dy == previous.dy && current.dx > previous.dx),
-        isTrue,
+        actionPositions.map((position) => position.dy).toSet(),
+        hasLength(rows),
       );
+      if (rows == 2) {
+        expect(
+          actionPositions.take(4).map((position) => position.dy),
+          everyElement(actionPositions.first.dy),
+        );
+        expect(actionPositions[4].dy, greaterThan(actionPositions[3].dy));
+        expect(actionPositions[4].dy, actionPositions[5].dy);
+      }
+      for (var index = 1; index < actionPositions.length; index++) {
+        final previous = actionPositions[index - 1];
+        final current = actionPositions[index];
+        expect(
+          current.dy > previous.dy ||
+              (current.dy == previous.dy && current.dx > previous.dx),
+          isTrue,
+        );
+      }
     }
     expect(find.byIcon(Icons.more_horiz), findsNothing);
     await tester.drag(find.text(title), const Offset(-150, 0));
@@ -1316,48 +1348,62 @@ void personalEditionTests() {
       await tester.tap(find.text('撤销'));
       await tester.pumpAndSettle();
       expect(find.text(insight), findsOneWidget);
-      expect(find.text('取消稍后看'), findsOneWidget);
+      expect(_cardAction('取消稍后看'), findsOneWidget);
 
-      await tester.tap(find.text('喜欢且已懂'));
+      await tester.tap(_cardAction('喜欢且已懂'));
       await tester.pumpAndSettle();
       expect(events.where((event) => event['action'] == 'like_known'), [
         {'id': 'a', 'action': 'like_known'},
       ]);
-      expect(find.text('✓ 喜欢且已懂'), findsOneWidget);
-      expect(find.text('✓ 喜欢'), findsNothing);
+      expect(_cardAction('撤销喜欢且已懂'), findsOneWidget);
+      expect(_cardAction('撤销喜欢'), findsNothing);
+      expect(
+        find.descendant(
+          of: _cardAction('撤销喜欢且已懂'),
+          matching: find.byIcon(Icons.school),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _cardAction('喜欢'),
+          matching: find.byIcon(Icons.favorite_border),
+        ),
+        findsOneWidget,
+      );
       final afterCombined = events.length;
       await tester.drag(find.text(insight), const Offset(150, 0));
       await tester.pumpAndSettle();
       expect(events, hasLength(afterCombined));
-      expect(find.text('✓ 喜欢且已懂'), findsOneWidget);
+      expect(_cardAction('撤销喜欢且已懂'), findsOneWidget);
 
-      await tester.tap(find.text('✓ 喜欢且已懂'));
+      await tester.tap(_cardAction('撤销喜欢且已懂'));
       await tester.pumpAndSettle();
       expect(events.last, {'id': 'a', 'action': 'clear'});
-      expect(find.text('✓ 喜欢且已懂'), findsNothing);
+      expect(_cardAction('撤销喜欢且已懂'), findsNothing);
 
-      await tester.tap(find.text('喜欢'));
+      await tester.tap(_cardAction('喜欢'));
       await tester.pumpAndSettle();
       expect(events.last, {'id': 'a', 'action': 'like'});
-      expect(find.text('✓ 喜欢'), findsOneWidget);
-      await tester.tap(find.text('✓ 喜欢'));
+      expect(_cardAction('撤销喜欢'), findsOneWidget);
+      await tester.tap(_cardAction('撤销喜欢'));
       await tester.pumpAndSettle();
       expect(events.last, {'id': 'a', 'action': 'clear'});
-      expect(find.text('✓ 喜欢'), findsNothing);
+      expect(_cardAction('撤销喜欢'), findsNothing);
 
-      await tester.tap(find.text('喜欢'));
+      await tester.tap(_cardAction('喜欢'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('喜欢且已懂'));
+      await tester.tap(_cardAction('喜欢且已懂'));
       await tester.pumpAndSettle();
       expect(events.last, {'id': 'a', 'action': 'like_known'});
-      expect(find.text('✓ 喜欢且已懂'), findsOneWidget);
-      expect(find.text('✓ 喜欢'), findsNothing);
-      await tester.tap(find.text('喜欢'));
+      expect(_cardAction('撤销喜欢且已懂'), findsOneWidget);
+      expect(_cardAction('撤销喜欢'), findsNothing);
+      await tester.tap(_cardAction('喜欢'));
       await tester.pumpAndSettle();
       expect(events.last, {'id': 'a', 'action': 'like'});
-      expect(find.text('✓ 喜欢'), findsOneWidget);
-      expect(find.text('✓ 喜欢且已懂'), findsNothing);
-      expect(find.text('取消稍后看'), findsOneWidget);
+      expect(_cardAction('撤销喜欢'), findsOneWidget);
+      expect(_cardAction('撤销喜欢且已懂'), findsNothing);
+      expect(_cardAction('取消稍后看'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

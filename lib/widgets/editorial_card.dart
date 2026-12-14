@@ -5,19 +5,21 @@ import 'package:flutter/material.dart';
 import '../models/recommendation.dart';
 import '../providers/editorial_feed_controller.dart';
 import 'cover_image.dart';
+import 'hold_label_button.dart';
 
 const editorialCardGap = 10.0;
 
 enum EditorialReadingControl {
-  ready('阅读版'),
-  create('创建阅读版'),
-  retry('重试阅读版'),
-  submitting('正在提交…'),
-  pending('正在生成阅读版…'),
-  deferred('等待生成阅读版…');
+  ready('阅读版', Icons.article_outlined),
+  create('创建阅读版', Icons.note_add_outlined),
+  retry('重试阅读版', Icons.refresh),
+  submitting('正在提交阅读版…', Icons.timelapse),
+  pending('正在生成阅读版…', Icons.timelapse),
+  deferred('等待生成阅读版…', Icons.schedule);
 
-  const EditorialReadingControl(this.label);
+  const EditorialReadingControl(this.label, this.icon);
   final String label;
+  final IconData icon;
 }
 
 typedef EditorialReadingAction = (
@@ -25,32 +27,13 @@ typedef EditorialReadingAction = (
   VoidCallback? onPressed,
 );
 
-enum _CardControl {
-  like,
-  dislike,
-  likeKnown,
-  save,
-  favorite,
-  reading,
-  reasonStatus,
-  undo,
-  close;
+enum _ReasonControl {
+  status(['原因可选', '正在撤销…', '撤销失败，重试', '保存失败，重试']),
+  undo(['撤销']),
+  close(['收起']);
 
-  Iterable<String> get labels => switch (this) {
-    like => const ['喜欢', '✓ 喜欢'],
-    dislike => [
-      '不喜欢',
-      '✓ 不喜欢',
-      for (final reason in DislikeReason.values) '✓ ${reason.label}',
-    ],
-    likeKnown => const ['喜欢且已懂', '✓ 喜欢且已懂'],
-    save => const ['稍后看', '取消稍后看'],
-    favorite => const ['收藏', '取消收藏'],
-    reading => EditorialReadingControl.values.map((status) => status.label),
-    reasonStatus => const ['原因可选', '正在撤销…', '撤销失败，重试', '保存失败，重试'],
-    undo => const ['撤销'],
-    close => const ['收起'],
-  };
+  const _ReasonControl(this.labels);
+  final List<String> labels;
 }
 
 class EditorialCardMetrics {
@@ -92,7 +75,9 @@ class EditorialCardMetrics {
   static const imageWidth = 80.0;
   static const imageGap = 10.0;
   static const _actionPadding = 8.0;
-  static const _actionGap = 4.0;
+  static const _iconSize = Size.square(48);
+  static const _runGap = 4.0;
+  static const _panelGap = 4.0;
   static const _panelHorizontalPadding = 12.0;
   static const _panelVerticalPadding = 10.0;
   final TextScaler scaler;
@@ -110,26 +95,31 @@ class EditorialCardMetrics {
 
   double get _actionWidth => _width - 2 * horizontalPadding;
   double get _panelWidth => _width - 2 * _panelHorizontalPadding;
+  Size get _collectionSize => Size(_iconSize.width * 2, _iconSize.height);
+  bool get _groupCollection =>
+      showFavorite && _actionWidth >= _collectionSize.width;
 
-  late final _buttonSizes = {
-    for (final control in _CardControl.values)
-      control: _buttonSize(control, switch (control) {
-        _CardControl.reasonStatus ||
-        _CardControl.undo ||
-        _CardControl.close => _panelWidth,
-        _ => _actionWidth,
-      }),
+  late final _panelButtonSizes = {
+    for (final control in _ReasonControl.values)
+      control: _buttonSize(control.labels, _panelWidth),
   };
 
-  Size _buttonSize(_CardControl control, double availableWidth) {
-    final width = control.labels
+  late final _reasonButtonSizes = {
+    for (final reason in DislikeReason.values)
+      reason: _buttonSize([
+        _checkedReasonLabel(reason),
+      ], math.max(_iconSize.width, _actionWidth - 2 * _iconSize.width)),
+  };
+
+  Size _buttonSize(List<String> labels, double availableWidth) {
+    final width = labels
         .map((label) => _measure(label, actionStyle, double.infinity).width)
         .reduce(math.max);
     final totalWidth = math.min(
       availableWidth,
       math.max(48.0, width.ceilToDouble() + 2 * _actionPadding),
     );
-    final height = control.labels
+    final height = labels
         .map(
           (label) => _measure(
             label,
@@ -141,30 +131,33 @@ class EditorialCardMetrics {
     return Size(totalWidth, math.max(48.0, height.ceilToDouble() + 8));
   }
 
-  double _wrapHeight(Iterable<_CardControl> controls, double width) {
+  double _wrapHeight(Iterable<Size> sizes, double width, {double spacing = 0}) {
     var height = 0.0;
     var runWidth = 0.0;
     var runHeight = 0.0;
-    for (final control in controls) {
-      final size = _buttonSizes[control]!;
-      if (runWidth + _actionGap + size.width > width && runWidth > 0) {
-        height += runHeight + _actionGap;
+    for (final size in sizes) {
+      if (runWidth + spacing + size.width > width && runWidth > 0) {
+        height += runHeight + _runGap;
         runWidth = 0;
         runHeight = 0;
       }
-      runWidth += (runWidth > 0 ? _actionGap : 0) + size.width;
+      runWidth += (runWidth > 0 ? spacing : 0) + size.width;
       runHeight = math.max(runHeight, size.height);
     }
     return height + runHeight;
   }
 
-  Iterable<_CardControl> _actionControls(bool hasReading) => [
-    if (hasReading) _CardControl.reading,
-    _CardControl.like,
-    _CardControl.dislike,
-    if (showLikeKnown) _CardControl.likeKnown,
-    _CardControl.save,
-    if (showFavorite) _CardControl.favorite,
+  Iterable<Size> _actionSizes(EditorialItem item, bool hasReading) => [
+    if (hasReading) _iconSize,
+    _iconSize,
+    _reasonButtonSizes[item.dislikeReason] ?? _iconSize,
+    if (showLikeKnown) _iconSize,
+    if (_groupCollection)
+      _collectionSize
+    else ...[
+      _iconSize,
+      if (showFavorite) _iconSize,
+    ],
   ];
 
   late final double reasonHeight = _reasonHeight();
@@ -179,12 +172,11 @@ class EditorialCardMetrics {
 
   late final double _panelHeight =
       2 * _panelVerticalPadding +
-      _wrapHeight([
-        _CardControl.reasonStatus,
-        _CardControl.undo,
-        _CardControl.close,
-        if (showFavorite) _CardControl.favorite,
-      ], _panelWidth) +
+      _wrapHeight(
+        [..._panelButtonSizes.values, if (showFavorite) _iconSize],
+        _panelWidth,
+        spacing: _panelGap,
+      ) +
       (DislikeReason.values.length / reasonColumns).ceil() * reasonHeight;
 
   double height(EditorialItem item, {required bool hasReading}) {
@@ -207,7 +199,7 @@ class EditorialCardMetrics {
           _panelHeight,
           topPadding +
               math.max(hasImage ? 60 : 0, contentHeight) +
-              _wrapHeight(_actionControls(hasReading), _actionWidth) +
+              _wrapHeight(_actionSizes(item, hasReading), _actionWidth) +
               bottomPadding,
         )
         .ceilToDouble();
@@ -229,6 +221,8 @@ class EditorialCardMetrics {
 
 String _title(EditorialItem item) => item.title.isEmpty ? '未命名内容' : item.title;
 
+String _checkedReasonLabel(DislikeReason reason) => '✓ ${reason.label}';
+
 String? _reviewStatus(EditorialItem item) {
   if (item.unreviewed) return '未审阅 · 阅读版不可用';
   if (item.descriptionOnly) return '仅据简介审阅';
@@ -245,50 +239,62 @@ String _duration(int seconds) {
   return remainder > 0 ? '$minutes 分 $remainder 秒' : '$minutes 分';
 }
 
-Widget _controlButton(
+Widget _reasonControlButton(
   BuildContext context,
   EditorialCardMetrics metrics,
-  _CardControl control,
+  _ReasonControl control,
   String label,
-  VoidCallback? onPressed, {
-  bool selected = false,
-}) {
+  VoidCallback? onPressed,
+) {
   final colors = Theme.of(context).colorScheme;
-  final size = metrics._buttonSizes[control]!;
   return SizedBox.fromSize(
-    size: size,
-    child: Semantics(
-      selected: selected,
-      child: OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          backgroundColor: selected ? colors.primaryContainer : null,
-          foregroundColor: selected ? colors.onPrimaryContainer : null,
-          side: BorderSide(color: colors.outlineVariant),
-          minimumSize: Size.zero,
-          padding: const EdgeInsets.symmetric(
-            horizontal: EditorialCardMetrics._actionPadding,
-            vertical: 4,
-          ),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          textStyle: metrics.actionStyle,
+    size: metrics._panelButtonSizes[control]!,
+    child: OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        side: BorderSide(color: colors.outlineVariant),
+        minimumSize: Size.zero,
+        padding: const EdgeInsets.symmetric(
+          horizontal: EditorialCardMetrics._actionPadding,
+          vertical: 4,
         ),
-        child: Text(label, textAlign: TextAlign.center),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        textStyle: metrics.actionStyle,
       ),
+      child: Text(label, textAlign: TextAlign.center),
     ),
   );
 }
 
-Widget _favoriteButton(
+Widget _iconControl(
   BuildContext context,
-  EditorialCardMetrics metrics,
+  String label,
+  IconData icon,
+  VoidCallback? onPressed, {
+  bool selected = false,
+}) => SizedBox.fromSize(
+  size: EditorialCardMetrics._iconSize,
+  child: HoldLabelButton(
+    label: label,
+    onPressed: onPressed,
+    selected: selected,
+    child: Icon(
+      icon,
+      color: selected && onPressed != null
+          ? Theme.of(context).colorScheme.primary
+          : null,
+    ),
+  ),
+);
+
+Widget _favoriteControl(
+  BuildContext context,
   EditorialItem item,
   VoidCallback? favorite,
-) => _controlButton(
+) => _iconControl(
   context,
-  metrics,
-  _CardControl.favorite,
   item.favorited ? '取消收藏' : '收藏',
+  item.favorited ? Icons.star : Icons.star_border,
   favorite,
   selected: item.favorited,
 );
@@ -334,21 +340,21 @@ class EditorialDislikeCard extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Wrap(
-              spacing: EditorialCardMetrics._actionGap,
-              runSpacing: EditorialCardMetrics._actionGap,
+              spacing: EditorialCardMetrics._panelGap,
+              runSpacing: EditorialCardMetrics._runGap,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (retry != null)
-                  _controlButton(
+                  _reasonControlButton(
                     context,
                     metrics,
-                    _CardControl.reasonStatus,
+                    _ReasonControl.status,
                     undoing ? '撤销失败，重试' : '保存失败，重试',
                     retry,
                   )
                 else
                   SizedBox.fromSize(
-                    size: metrics._buttonSizes[_CardControl.reasonStatus],
+                    size: metrics._panelButtonSizes[_ReasonControl.status],
                     child: Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: Text(
@@ -357,22 +363,22 @@ class EditorialDislikeCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                _controlButton(
+                _reasonControlButton(
                   context,
                   metrics,
-                  _CardControl.undo,
+                  _ReasonControl.undo,
                   '撤销',
                   undoing ? null : undo,
                 ),
-                _controlButton(
+                _reasonControlButton(
                   context,
                   metrics,
-                  _CardControl.close,
+                  _ReasonControl.close,
                   '收起',
                   close,
                 ),
                 if (metrics.showFavorite)
-                  _favoriteButton(context, metrics, item, favorite),
+                  _favoriteControl(context, item, favorite),
               ],
             ),
             for (
@@ -457,9 +463,17 @@ class EditorialCard extends StatelessWidget {
     final status = _reviewStatus(item);
     final likedOnly = item.liked && (!item.known || !metrics.showLikeKnown);
     final likedAndKnown = item.liked && item.known;
-    final dislikeLabel = item.hasDislike
-        ? '✓ ${item.dislikeReason?.label ?? '不喜欢'}'
-        : '不喜欢';
+    final dislikeReason = item.dislikeReason;
+    final collectionControls = [
+      _iconControl(
+        context,
+        item.saved ? '取消稍后看' : '稍后看',
+        item.saved ? Icons.bookmark : Icons.bookmark_outline,
+        save,
+        selected: item.saved,
+      ),
+      if (metrics.showFavorite) _favoriteControl(context, item, favorite),
+    ];
     final card = Card.outlined(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -537,54 +551,53 @@ class EditorialCard extends StatelessWidget {
                 ),
               ),
               Align(
-                alignment: AlignmentDirectional.centerStart,
+                alignment: AlignmentDirectional.centerEnd,
                 child: Wrap(
-                  spacing: EditorialCardMetrics._actionGap,
-                  runSpacing: EditorialCardMetrics._actionGap,
+                  alignment: WrapAlignment.end,
+                  runSpacing: EditorialCardMetrics._runGap,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (readingAction case (final control, final onPressed))
-                      _controlButton(
+                      _iconControl(
                         context,
-                        metrics,
-                        _CardControl.reading,
                         control.label,
+                        control.icon,
                         onPressed,
                       ),
-                    _controlButton(
+                    _iconControl(
                       context,
-                      metrics,
-                      _CardControl.like,
-                      likedOnly ? '✓ 喜欢' : '喜欢',
+                      likedOnly ? '撤销喜欢' : '喜欢',
+                      likedOnly ? Icons.favorite : Icons.favorite_border,
                       like,
                       selected: likedOnly,
                     ),
-                    _controlButton(
-                      context,
-                      metrics,
-                      _CardControl.dislike,
-                      dislikeLabel,
-                      dislike,
-                      selected: item.hasDislike,
-                    ),
-                    if (metrics.showLikeKnown)
-                      _controlButton(
+                    if (dislikeReason != null)
+                      _checkedDislikeControl(context, dislikeReason)
+                    else
+                      _iconControl(
                         context,
-                        metrics,
-                        _CardControl.likeKnown,
-                        likedAndKnown ? '✓ 喜欢且已懂' : '喜欢且已懂',
+                        item.hasDislike ? '修改或撤销不喜欢' : '不喜欢',
+                        item.hasDislike
+                            ? Icons.thumb_down
+                            : Icons.thumb_down_outlined,
+                        dislike,
+                        selected: item.hasDislike,
+                      ),
+                    if (metrics.showLikeKnown)
+                      _iconControl(
+                        context,
+                        likedAndKnown ? '撤销喜欢且已懂' : '喜欢且已懂',
+                        likedAndKnown ? Icons.school : Icons.school_outlined,
                         likeKnown,
                         selected: likedAndKnown,
                       ),
-                    _controlButton(
-                      context,
-                      metrics,
-                      _CardControl.save,
-                      item.saved ? '取消稍后看' : '稍后看',
-                      save,
-                      selected: item.saved,
-                    ),
-                    if (metrics.showFavorite)
-                      _favoriteButton(context, metrics, item, favorite),
+                    if (metrics._groupCollection)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: collectionControls,
+                      )
+                    else
+                      ...collectionControls,
                   ],
                 ),
               ),
@@ -617,6 +630,36 @@ class EditorialCard extends StatelessWidget {
           return false;
         },
         child: card,
+      ),
+    );
+  }
+
+  Widget _checkedDislikeControl(BuildContext context, DislikeReason reason) {
+    final colors = Theme.of(context).colorScheme;
+    return SizedBox.fromSize(
+      size: metrics._reasonButtonSizes[reason]!,
+      child: HoldLabelButton(
+        label: '${reason.label}，修改或撤销不喜欢',
+        onPressed: dislike,
+        selected: true,
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            shape: StadiumBorder(
+              side: BorderSide(color: colors.outlineVariant),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: EditorialCardMetrics._actionPadding,
+              vertical: 4,
+            ),
+            child: Text(
+              _checkedReasonLabel(reason),
+              style: metrics.actionStyle.copyWith(color: colors.primary),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
       ),
     );
   }

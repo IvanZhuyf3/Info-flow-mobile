@@ -13,6 +13,7 @@ import '../models/backend_connection_link.dart';
 import '../providers/recommend_provider.dart';
 import '../services/tailnet_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/hold_label_setting.dart';
 import 'app_information_view.dart';
 import 'backend_scan_view.dart';
 
@@ -355,7 +356,7 @@ class _SettingsViewState extends State<SettingsView> {
                 defaultTargetPlatform == TargetPlatform.iOS));
     return Scaffold(
       appBar: AppBar(
-        title: const Text('连接设置'),
+        title: Text(widget.connectionOnly ? '设置' : '连接设置'),
         centerTitle: theme.platform == TargetPlatform.iOS,
         backgroundColor: context.appColors.background,
       ),
@@ -667,6 +668,10 @@ class _SettingsViewState extends State<SettingsView> {
                     ],
                   ),
                 ),
+              ],
+              if (widget.connectionOnly) ...[
+                const SizedBox(height: 24),
+                const HoldLabelSetting(),
               ],
               if (!widget.connectionOnly) ...[
                 const SizedBox(height: 32),

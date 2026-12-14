@@ -13,6 +13,7 @@ import 'providers/profile_provider.dart';
 import 'providers/saved_provider.dart';
 import 'providers/source_attention_provider.dart';
 import 'api/custom_sources_api.dart';
+import 'services/hold_label_preferences.dart';
 import 'services/tailnet_service.dart';
 import 'theme/app_theme.dart';
 import 'views/login_view.dart';
@@ -116,6 +117,7 @@ class _AppEntryState extends State<AppEntry> {
     final client = context.read<ApiClient>();
     final auth = context.read<AuthProvider>();
     final chat = _useEditorialHome ? null : context.read<ChatProvider>();
+    if (_useEditorialHome) await HoldLabelPreferences.load();
     await client.loadSettings();
     await chat?.loadShowPendingBadge();
     if (!mounted) return;
