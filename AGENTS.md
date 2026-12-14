@@ -3,8 +3,10 @@
 ## Info Flow feedback
 
 The editable card lives in lib/widgets/editorial_card.dart. The home view wires
-buttons across all four lists. EditorialFeedController.togglePositive selects,
-changes or clears the current positive rating. Swipes use the separate rate path.
+buttons across all four lists. EditorialFeedController.togglePositive changes one flag.
+EditorialAction.positive maps the pair to clear, like, known_only or like_known.
+Right swipes only add a heart. Keep the old known reason readable as a cap.
+Use the atomic known_only action to remove a heart while retaining the cap.
 Keep all actions visible as 48 dp targets with accessible labels and preserve
 independent collection flags. HoldLabelButton owns tap versus hold handling.
 Long presses only reveal the current action. HoldLabelSetting writes the local

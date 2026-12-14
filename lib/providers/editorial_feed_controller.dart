@@ -11,6 +11,7 @@ enum EditorialAction {
   like,
   dislike,
   known,
+  knownOnly,
   likeKnown,
   clear,
   save,
@@ -20,13 +21,24 @@ enum EditorialAction {
   seen,
   open;
 
-  String get wireName => this == likeKnown ? 'like_known' : name;
+  String get wireName => switch (this) {
+    knownOnly => 'known_only',
+    likeKnown => 'like_known',
+    _ => name,
+  };
+
+  static EditorialAction positive({required bool liked, required bool known}) =>
+      switch ((liked, known)) {
+        (true, true) => likeKnown,
+        (true, false) => like,
+        (false, true) => knownOnly,
+        (false, false) => clear,
+      };
 }
 
 enum DislikeReason {
   uninterested('不感兴趣'),
   done('暂时不需要'),
-  known('已经知道'),
   duplicate('内容重复'),
   stale('信息过时'),
   quality('质量低下');
@@ -133,6 +145,8 @@ class EditorialItem {
     final duration = json['duration'];
     final unreviewed = json['unreviewed'] == true;
     final platform = read('platform');
+    final reason = read('reason');
+    final legacyKnown = reason == 'known';
     return EditorialItem(
       id: read('id'),
       title: read('title'),
@@ -144,9 +158,9 @@ class EditorialItem {
       liked: json['liked'] == true,
       saved: json['saved'] == true,
       favorited: json['favorited'] == true,
-      known: json['known'] == true,
-      disliked: json['disliked'] == true,
-      reason: read('reason'),
+      known: json['known'] == true || legacyKnown,
+      disliked: json['disliked'] == true && !legacyKnown,
+      reason: legacyKnown ? '' : reason,
       topic: read('topic'),
       duration: duration is num && duration.isFinite && duration > 0
           ? duration.toInt()
@@ -184,14 +198,8 @@ class EditorialItem {
   final bool unreviewed;
   final bool descriptionOnly;
 
-  bool get hasDislike =>
-      disliked || (known && (!liked || reason == DislikeReason.known.name));
-
-  DislikeReason? get dislikeReason {
-    if (!hasDislike) return null;
-    if (known && reason.isEmpty) return DislikeReason.known;
-    return DislikeReason.values.asNameMap()[reason];
-  }
+  DislikeReason? get dislikeReason =>
+      disliked ? DislikeReason.values.asNameMap()[reason] : null;
 
   EditorialItem withFeedback({
     bool? liked,
@@ -402,9 +410,10 @@ typedef _EditorialRating = (EditorialAction, DislikeReason?);
 class _DislikeEdit {
   _DislikeEdit(EditorialItem item, this.bucket)
     : confirmed = _currentRating(item),
-      previous = item.hasDislike
-          ? (item.liked ? EditorialAction.like : EditorialAction.clear, null)
-          : _currentRating(item),
+      previous = (
+        EditorialAction.positive(liked: item.liked, known: item.known),
+        null,
+      ),
       reason = item.dislikeReason;
 
   final _EditorialRating previous;
@@ -417,30 +426,12 @@ class _DislikeEdit {
   bool sending = false;
   bool failed = false;
 
-  static _EditorialRating _currentRating(EditorialItem item) => (
-    switch ((item.hasDislike, item.liked, item.known)) {
-      (true, true, true) => EditorialAction.likeKnown,
-      (true, _, _) => EditorialAction.dislike,
-      (false, true, true) => EditorialAction.likeKnown,
-      (false, true, false) => EditorialAction.like,
-      (false, false, true) => EditorialAction.known,
-      _ => EditorialAction.clear,
-    },
-    item.dislikeReason,
-  );
+  static _EditorialRating _currentRating(EditorialItem item) => item.disliked
+      ? (EditorialAction.dislike, item.dislikeReason)
+      : (EditorialAction.positive(liked: item.liked, known: item.known), null);
 
-  _EditorialRating get desired {
-    if (undoing) return previous;
-    final wasLiked =
-        previous.$1 == EditorialAction.like ||
-        previous.$1 == EditorialAction.likeKnown;
-    return (
-      reason == DislikeReason.known && wasLiked
-          ? EditorialAction.likeKnown
-          : EditorialAction.dislike,
-      reason,
-    );
-  }
+  _EditorialRating get desired =>
+      undoing ? previous : (EditorialAction.dislike, reason);
 }
 
 class EditorialFeedController extends ChangeNotifier {
@@ -1085,7 +1076,7 @@ class EditorialFeedController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (item.hasDislike) {
+    if (item.disliked) {
       final edit = _dislikes.putIfAbsent(id, () => _DislikeEdit(item, bucket));
       edit
         ..bucket = bucket
@@ -1149,8 +1140,7 @@ class EditorialFeedController extends ChangeNotifier {
             ? action
             : switch (action) {
                 EditorialAction.likeKnown => EditorialAction.like,
-                EditorialAction.dislike when reason == DislikeReason.known =>
-                  EditorialAction.known,
+                EditorialAction.knownOnly => EditorialAction.known,
                 _ => action,
               };
         final wireReason = supportsRatingReasons ? reason : null;
@@ -1170,20 +1160,7 @@ class EditorialFeedController extends ChangeNotifier {
         if (_disposed) return;
         changed = true;
         entry.confirmed = (action, reason);
-        _applyRating(
-          id,
-          liked:
-              wireAction == EditorialAction.like ||
-              wireAction == EditorialAction.likeKnown,
-          known:
-              wireAction == EditorialAction.known ||
-              wireAction == EditorialAction.likeKnown ||
-              wireReason == DislikeReason.known,
-          disliked:
-              wireAction == EditorialAction.dislike &&
-              wireReason != DislikeReason.known,
-          reason: wireReason?.name ?? '',
-        );
+        _applyRating(id, wireAction, reason: wireReason);
         // Finish the current request before sending the latest edit for this item.
         if ((action, reason) == entry.desired) break;
       }
@@ -1203,18 +1180,23 @@ class EditorialFeedController extends ChangeNotifier {
   }
 
   void _applyRating(
-    String id, {
-    required bool liked,
-    required bool known,
-    bool disliked = false,
-    String reason = '',
+    String id,
+    EditorialAction action, {
+    DislikeReason? reason,
   }) {
+    final liked =
+        action == EditorialAction.like || action == EditorialAction.likeKnown;
+    final known =
+        action == EditorialAction.known ||
+        action == EditorialAction.knownOnly ||
+        action == EditorialAction.likeKnown;
+    final disliked = action == EditorialAction.dislike;
     _lastRatingRevision[id] = ++_feedbackRevision;
     _ratingsLocally[id] = (
       liked: liked,
       known: known,
       disliked: disliked,
-      reason: reason,
+      reason: reason?.name ?? '',
     );
     for (final bucket in EditorialBucket.values) {
       final cards = _cards(bucket);
@@ -1223,7 +1205,7 @@ class EditorialFeedController extends ChangeNotifier {
           liked: liked,
           known: known,
           disliked: disliked,
-          reason: reason,
+          reason: reason?.name ?? '',
         );
       }
     }
@@ -1234,21 +1216,39 @@ class EditorialFeedController extends ChangeNotifier {
     EditorialAction action, {
     EditorialBucket bucket = EditorialBucket.feed,
   }) async {
-    if (action != EditorialAction.like && action != EditorialAction.likeKnown) {
-      throw ArgumentError.value(action, 'action', 'Expected a positive rating');
-    }
     final item = _item(id, bucket);
-    if (_disposed ||
-        item == null ||
-        (action == EditorialAction.likeKnown && !supportsRatingReasons) ||
-        _dislikes[id]?.sending == true) {
-      return;
-    }
-    final positive = item.known && supportsRatingReasons
-        ? EditorialAction.likeKnown
-        : EditorialAction.like;
-    final selected = item.liked && action == positive;
-    await rate(id, selected ? EditorialAction.clear : action, bucket: bucket);
+    if (item == null) return;
+    final next = switch (action) {
+      EditorialAction.like => EditorialAction.positive(
+        liked: !item.liked,
+        known: item.known && supportsRatingReasons,
+      ),
+      EditorialAction.knownOnly when supportsRatingReasons =>
+        EditorialAction.positive(liked: item.liked, known: !item.known),
+      EditorialAction.knownOnly => null,
+      _ => throw ArgumentError.value(
+        action,
+        'action',
+        'Expected like or knownOnly',
+      ),
+    };
+    if (next != null) await rate(id, next, bucket: bucket);
+  }
+
+  Future<void> likeFromSwipe(
+    String id, {
+    EditorialBucket bucket = EditorialBucket.feed,
+  }) async {
+    final item = _item(id, bucket);
+    if (item == null || item.liked) return;
+    await rate(
+      id,
+      EditorialAction.positive(
+        liked: true,
+        known: item.known && supportsRatingReasons,
+      ),
+      bucket: bucket,
+    );
   }
 
   Future<void> rate(
@@ -1256,8 +1256,12 @@ class EditorialFeedController extends ChangeNotifier {
     EditorialAction action, {
     EditorialBucket bucket = EditorialBucket.feed,
   }) async {
-    if (_item(id, bucket) == null ||
-        (action == EditorialAction.likeKnown && !supportsRatingReasons) ||
+    final item = _item(id, bucket);
+    if (_disposed ||
+        item == null ||
+        ((action == EditorialAction.likeKnown ||
+                action == EditorialAction.knownOnly) &&
+            !supportsRatingReasons) ||
         pending(id) ||
         !_rating.add(id)) {
       return;
@@ -1266,20 +1270,21 @@ class EditorialFeedController extends ChangeNotifier {
     try {
       await _api.feedback(id, action, bucket: supportsBatches ? bucket : null);
       if (_disposed) return;
-      final liking =
-          action == EditorialAction.like || action == EditorialAction.likeKnown;
-      final knowing =
-          action == EditorialAction.known ||
-          action == EditorialAction.likeKnown;
-      if (action == EditorialAction.like) _removed.remove(id);
-      final priorLike = _item(id, bucket)?.liked ?? false;
-      if (knowing && !supportsReserve && !supportsBatches) {
+      if (action == EditorialAction.known &&
+          !supportsReserve &&
+          !supportsBatches) {
         _removed.add(id);
         _feed.remove(id);
+      } else {
+        _removed.remove(id);
       }
-      final liked = liking || (knowing && supportsEditions && priorLike);
       _dislikes.remove(id);
-      _applyRating(id, liked: liked, known: knowing);
+      _applyRating(
+        id,
+        action == EditorialAction.known && supportsEditions && item.liked
+            ? EditorialAction.likeKnown
+            : action,
+      );
       queueFeedRefresh();
     } catch (_) {
       _notice = '反馈发送失败，请稍后重试。';

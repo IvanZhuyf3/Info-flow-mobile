@@ -685,7 +685,7 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
               context,
               constraints.maxWidth - 2 * side,
               showFavorite: _feed.supportsBatches,
-              showLikeKnown: _feed.supportsRatingReasons,
+              showKnown: _feed.supportsRatingReasons,
             );
             final slots = <_CardSlot>[];
             final readings = <String, EditorialReadingAction>{};
@@ -761,9 +761,8 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                         ),
                                   swipeLike: rating
                                       ? null
-                                      : () => _feed.rate(
+                                      : () => _feed.likeFromSwipe(
                                           item.id,
-                                          EditorialAction.like,
                                           bucket: bucket,
                                         ),
                                   dislike: rating
@@ -772,12 +771,11 @@ class _EditorialHomeViewState extends State<EditorialHomeView>
                                           item.id,
                                           bucket: bucket,
                                         ),
-                                  likeKnown:
-                                      rating || !_feed.supportsRatingReasons
+                                  known: rating || !_feed.supportsRatingReasons
                                       ? null
                                       : () => _feed.togglePositive(
                                           item.id,
-                                          EditorialAction.likeKnown,
+                                          EditorialAction.knownOnly,
                                           bucket: bucket,
                                         ),
                                 ),

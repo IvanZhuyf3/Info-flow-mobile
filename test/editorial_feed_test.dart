@@ -39,61 +39,67 @@ http.Response _json(Map<String, dynamic> body, [int status = 200]) =>
 
 void main() {
   personalEditionTests();
-  test('positive ratings toggle and synchronize across all buckets', () async {
-    final writes = <Map<String, dynamic>>[];
-    final client = ApiClient(
-      directClientFactory: () => MockClient((request) async {
-        if (request.method == 'POST') {
-          writes.add(jsonDecode(request.body) as Map<String, dynamic>);
-          return _json({'ok': true});
-        }
-        return _json({
-          ..._edition([
-            {
-              ..._item('a'),
-              'saved': true,
-              'favorited': true,
-              'disliked': true,
-              'reason': 'quality',
-            },
-          ]),
-          'batch_id': 'current',
-        });
-      }),
-    );
-    final feed = EditorialFeedController(EditorialFeedApi(client));
-    addTearDown(feed.dispose);
-    for (final bucket in EditorialBucket.values) {
-      await feed.load(bucket);
-    }
-    for (final action in [
-      EditorialAction.like,
-      EditorialAction.likeKnown,
-      EditorialAction.like,
-      EditorialAction.like,
-      EditorialAction.likeKnown,
-      EditorialAction.likeKnown,
-    ]) {
-      await feed.togglePositive('a', action, bucket: EditorialBucket.history);
-    }
-    expect(writes.map((event) => event['action']), [
-      'like',
-      'like_known',
-      'like',
-      'clear',
-      'like_known',
-      'clear',
-    ]);
-    expect(writes.every((event) => event['bucket'] == 'history'), isTrue);
-    for (final bucket in EditorialBucket.values) {
-      final item = feed.items(bucket).single;
-      expect(
-        (item.liked, item.known, item.disliked, item.reason),
-        (false, false, false, ''),
+  test(
+    'each positive switch writes one absolute rating across all buckets',
+    () async {
+      final writes = <Map<String, dynamic>>[];
+      final client = ApiClient(
+        directClientFactory: () => MockClient((request) async {
+          if (request.method == 'POST') {
+            writes.add(jsonDecode(request.body) as Map<String, dynamic>);
+            return _json({'ok': true});
+          }
+          return _json({
+            ..._edition([
+              {
+                ..._item('a'),
+                'saved': true,
+                'favorited': true,
+                'disliked': true,
+                'reason': 'quality',
+              },
+            ]),
+            'batch_id': 'current',
+          });
+        }),
       );
-      expect((item.saved, item.favorited), (true, true));
-    }
-  });
+      final feed = EditorialFeedController(EditorialFeedApi(client));
+      addTearDown(feed.dispose);
+      for (final bucket in EditorialBucket.values) {
+        await feed.load(bucket);
+      }
+      const heart = EditorialAction.like;
+      const cap = EditorialAction.knownOnly;
+      for (final (control, wire, liked, known) in [
+        (heart, 'like', true, false),
+        (cap, 'like_known', true, true),
+        (heart, 'known_only', false, true),
+        (cap, 'clear', false, false),
+        (cap, 'known_only', false, true),
+        (heart, 'like_known', true, true),
+        (cap, 'like', true, false),
+        (heart, 'clear', false, false),
+      ]) {
+        final previous = writes.length;
+        await feed.togglePositive(
+          'a',
+          control,
+          bucket: EditorialBucket.history,
+        );
+        expect(writes.skip(previous), [
+          {'id': 'a', 'action': wire, 'bucket': 'history'},
+        ]);
+        for (final bucket in EditorialBucket.values) {
+          final item = feed.items(bucket).single;
+          expect(
+            (item.liked, item.known, item.disliked, item.reason),
+            (liked, known, false, ''),
+          );
+          expect((item.saved, item.favorited), (true, true));
+        }
+      }
+    },
+  );
 
   test(
     'positive rating ignores duplicate writes and preserves state on failure',
@@ -120,7 +126,7 @@ void main() {
       await feed.load(EditorialBucket.feed);
       final first = feed.togglePositive('a', EditorialAction.like);
       await received.future;
-      await feed.togglePositive('a', EditorialAction.likeKnown);
+      await feed.togglePositive('a', EditorialAction.knownOnly);
       expect(writes, [
         {'id': 'a', 'action': 'clear'},
       ]);
@@ -133,7 +139,7 @@ void main() {
   );
 
   test(
-    'legacy positive toggle keeps known action and avoids like_known',
+    'pages without rating reasons still accept basic feedback and dislike edits',
     () async {
       final writes = <Map<String, dynamic>>[];
       final client = ApiClient(
@@ -151,20 +157,25 @@ void main() {
       final feed = EditorialFeedController(EditorialFeedApi(client));
       addTearDown(feed.dispose);
       await feed.load(EditorialBucket.feed);
-      await feed.togglePositive('a', EditorialAction.likeKnown);
+      await feed.togglePositive('a', EditorialAction.knownOnly);
       await feed.togglePositive('a', EditorialAction.like);
       await feed.togglePositive('a', EditorialAction.like);
       await feed.dislike('a');
-      await feed.selectReason('a', DislikeReason.known);
+      await feed.selectReason('a', DislikeReason.quality);
       final item = feed.items(EditorialBucket.feed).single;
-      expect(item.dislikeReason, DislikeReason.known);
+      expect(item.disliked, isTrue);
+      expect(item.dislikeReason, isNull);
+      await feed.dislike('a');
+      await feed.undo('a');
+      expect(feed.items(EditorialBucket.feed).single.disliked, isFalse);
       expect(writes.map((event) => event['action']), [
         'like',
         'clear',
         'dislike',
-        'known',
+        'dislike',
+        'clear',
       ]);
-      expect(writes.last.containsKey('reason'), isFalse);
+      expect(writes.every((event) => !event.containsKey('reason')), isTrue);
     },
   );
 
@@ -839,7 +850,7 @@ void personalEditionTests() {
           if (request.method == 'GET') {
             return _json(
               _edition([
-                {..._item('a'), 'liked': true},
+                {..._item('a'), 'liked': true, 'known': true},
               ]),
             );
           }
@@ -856,31 +867,30 @@ void personalEditionTests() {
       await received[0].future;
       await feed.selectReason('a', DislikeReason.quality);
       await feed.selectReason('a', DislikeReason.duplicate);
-      await feed.selectReason('a', DislikeReason.known);
       expect(events.single, {'id': 'a', 'action': 'dislike'});
       responses[0].complete(_json({'ok': true}));
       await received[1].future;
       expect(events.last, {
         'id': 'a',
-        'action': 'like_known',
-        'reason': 'known',
+        'action': 'dislike',
+        'reason': 'duplicate',
       });
       await feed.undo('a');
       expect(feed.undoingDislike('a'), isTrue);
       expect(events, hasLength(2));
       responses[1].complete(_json({'ok': false}, 500));
       await received[2].future;
-      expect(events.last, {'id': 'a', 'action': 'like'});
+      expect(events.last, {'id': 'a', 'action': 'like_known'});
       responses[2].complete(_json({'ok': true}));
       await write;
       expect(feed.pending('a'), isFalse);
       final item = feed.items(EditorialBucket.feed).single;
-      expect((item.liked, item.known, item.disliked), (true, false, false));
+      expect((item.liked, item.known, item.disliked), (true, true, false));
     },
   );
 
   test(
-    'checked known and dislike open without writing and undo keeps any prior like',
+    'legacy known reasons become cap selections and dislike undo survives refresh',
     () async {
       final restore = <Map<String, dynamic>>[];
       final client = ApiClient(
@@ -888,7 +898,7 @@ void personalEditionTests() {
           if (request.method == 'GET') {
             return _json(
               _edition([
-                {..._item('known'), 'known': true},
+                {..._item('known'), 'disliked': true, 'reason': 'known'},
                 {
                   ..._item('both'),
                   'liked': true,
@@ -908,16 +918,36 @@ void personalEditionTests() {
       await feed.load(EditorialBucket.later);
       for (final item in feed.items(EditorialBucket.later)) {
         final writesBeforeOpen = restore.length;
+        final hasPositive = item.id != 'disliked';
+        expect(item.known, hasPositive);
+        expect(item.disliked, !hasPositive);
+        expect(item.dislikeReason, hasPositive ? null : DislikeReason.quality);
         await feed.dislike(item.id);
-        expect(restore.length, writesBeforeOpen);
-        if (item.known) {
-          expect(feed.dislikeReason(item.id), DislikeReason.known);
+        expect(restore, hasLength(writesBeforeOpen + (hasPositive ? 1 : 0)));
+        if (hasPositive) {
+          final disliked = feed
+              .items(EditorialBucket.later)
+              .firstWhere((current) => current.id == item.id);
+          expect(
+            (disliked.liked, disliked.known, disliked.disliked),
+            (false, false, true),
+          );
         }
+        await feed.load(EditorialBucket.later);
         await feed.undo(item.id);
+        final restored = feed
+            .items(EditorialBucket.later)
+            .firstWhere((current) => current.id == item.id);
+        expect(
+          (restored.liked, restored.known, restored.disliked),
+          (item.liked, item.known, false),
+        );
       }
       expect(restore, [
-        {'id': 'known', 'action': 'clear'},
-        {'id': 'both', 'action': 'like'},
+        {'id': 'known', 'action': 'dislike'},
+        {'id': 'known', 'action': 'known_only'},
+        {'id': 'both', 'action': 'dislike'},
+        {'id': 'both', 'action': 'like_known'},
         {'id': 'disliked', 'action': 'clear'},
       ]);
       expect(
@@ -1085,7 +1115,7 @@ void personalEditionTests() {
       '创建阅读版': Icons.note_add_outlined,
       '喜欢': Icons.favorite_border,
       '不喜欢': Icons.thumb_down_outlined,
-      '喜欢且已懂': Icons.school_outlined,
+      '已懂': Icons.school_outlined,
       '稍后看': Icons.bookmark_outline,
       '收藏': Icons.star_border,
     };
@@ -1136,7 +1166,7 @@ void personalEditionTests() {
     expect(find.byIcon(Icons.more_horiz), findsNothing);
     await tester.drag(find.text(title), const Offset(-150, 0));
     await tester.pumpAndSettle();
-    expect(find.byType(ChoiceChip), findsNWidgets(6));
+    expect(find.byType(ChoiceChip), findsNWidgets(5));
     expect(tester.takeException(), isNull);
   });
 
@@ -1289,7 +1319,8 @@ void personalEditionTests() {
 
       await tester.drag(find.text(insight), const Offset(-150, 0));
       await tester.pumpAndSettle();
-      expect(find.byType(ChoiceChip), findsNWidgets(6));
+      expect(find.byType(ChoiceChip), findsNWidgets(5));
+      expect(find.text('已经知道'), findsNothing);
       expect(find.text('原因可选'), findsOneWidget);
       expect(tester.getRect(slot), slotBefore);
       expect(tester.getRect(next), nextBefore);
@@ -1338,36 +1369,50 @@ void personalEditionTests() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('✓ 内容重复'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('已经知道'));
-      await tester.pumpAndSettle();
-      expect(events.last, {'id': 'a', 'action': 'dislike', 'reason': 'known'});
-      expect(find.text('✓ 已经知道'), findsOneWidget);
-      await tester.tap(find.text('✓ 已经知道'));
-      await tester.pumpAndSettle();
       expect(find.text('原因可选'), findsOneWidget);
       await tester.tap(find.text('撤销'));
       await tester.pumpAndSettle();
       expect(find.text(insight), findsOneWidget);
       expect(_cardAction('取消稍后看'), findsOneWidget);
 
-      await tester.tap(_cardAction('喜欢且已懂'));
+      final beforeHold = events.length;
+      final cap = await tester.startGesture(
+        tester.getCenter(_cardAction('已懂')),
+      );
+      await tester.pump(const Duration(milliseconds: 1250));
       await tester.pumpAndSettle();
-      expect(events.where((event) => event['action'] == 'like_known'), [
-        {'id': 'a', 'action': 'like_known'},
-      ]);
-      expect(_cardAction('撤销喜欢且已懂'), findsOneWidget);
+      expect(find.text('已懂'), findsOneWidget);
+      await cap.up();
+      await tester.pumpAndSettle();
+      expect(events, hasLength(beforeHold));
+      expect(_cardAction('已懂'), findsOneWidget);
+
+      await tester.tap(_cardAction('已懂'));
+      await tester.pumpAndSettle();
+      expect(events.last, {'id': 'a', 'action': 'known_only'});
+      expect(_cardAction('撤销已懂'), findsOneWidget);
       expect(_cardAction('撤销喜欢'), findsNothing);
+
+      await tester.drag(find.text(insight), const Offset(150, 0));
+      await tester.pumpAndSettle();
+      expect(events.last, {'id': 'a', 'action': 'like_known'});
+      for (final label in ['撤销喜欢', '撤销已懂']) {
+        expect(
+          tester.widget<HoldLabelButton>(_cardAction(label)).selected,
+          isTrue,
+        );
+      }
       expect(
         find.descendant(
-          of: _cardAction('撤销喜欢且已懂'),
+          of: _cardAction('撤销已懂'),
           matching: find.byIcon(Icons.school),
         ),
         findsOneWidget,
       );
       expect(
         find.descendant(
-          of: _cardAction('喜欢'),
-          matching: find.byIcon(Icons.favorite_border),
+          of: _cardAction('撤销喜欢'),
+          matching: find.byIcon(Icons.favorite),
         ),
         findsOneWidget,
       );
@@ -1375,34 +1420,29 @@ void personalEditionTests() {
       await tester.drag(find.text(insight), const Offset(150, 0));
       await tester.pumpAndSettle();
       expect(events, hasLength(afterCombined));
-      expect(_cardAction('撤销喜欢且已懂'), findsOneWidget);
 
-      await tester.tap(_cardAction('撤销喜欢且已懂'));
-      await tester.pumpAndSettle();
-      expect(events.last, {'id': 'a', 'action': 'clear'});
-      expect(_cardAction('撤销喜欢且已懂'), findsNothing);
-
-      await tester.tap(_cardAction('喜欢'));
-      await tester.pumpAndSettle();
-      expect(events.last, {'id': 'a', 'action': 'like'});
-      expect(_cardAction('撤销喜欢'), findsOneWidget);
       await tester.tap(_cardAction('撤销喜欢'));
       await tester.pumpAndSettle();
-      expect(events.last, {'id': 'a', 'action': 'clear'});
+      expect(events.last, {'id': 'a', 'action': 'known_only'});
       expect(_cardAction('撤销喜欢'), findsNothing);
+      expect(_cardAction('撤销已懂'), findsOneWidget);
+      await tester.tap(_cardAction('撤销已懂'));
+      await tester.pumpAndSettle();
+      expect(events.last, {'id': 'a', 'action': 'clear'});
+      expect(_cardAction('撤销已懂'), findsNothing);
 
       await tester.tap(_cardAction('喜欢'));
       await tester.pumpAndSettle();
-      await tester.tap(_cardAction('喜欢且已懂'));
+      await tester.tap(_cardAction('已懂'));
       await tester.pumpAndSettle();
       expect(events.last, {'id': 'a', 'action': 'like_known'});
-      expect(_cardAction('撤销喜欢且已懂'), findsOneWidget);
-      expect(_cardAction('撤销喜欢'), findsNothing);
-      await tester.tap(_cardAction('喜欢'));
+      expect(_cardAction('撤销已懂'), findsOneWidget);
+      expect(_cardAction('撤销喜欢'), findsOneWidget);
+      await tester.tap(_cardAction('撤销已懂'));
       await tester.pumpAndSettle();
       expect(events.last, {'id': 'a', 'action': 'like'});
       expect(_cardAction('撤销喜欢'), findsOneWidget);
-      expect(_cardAction('撤销喜欢且已懂'), findsNothing);
+      expect(_cardAction('撤销已懂'), findsNothing);
       expect(_cardAction('取消稍后看'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

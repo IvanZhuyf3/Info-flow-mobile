@@ -41,7 +41,7 @@ class EditorialCardMetrics {
     BuildContext context,
     double width, {
     required this.showFavorite,
-    required this.showLikeKnown,
+    required this.showKnown,
   }) : scaler = MediaQuery.textScalerOf(context),
        direction = Directionality.of(context),
        titleStyle = Theme.of(context).textTheme.titleLarge!.copyWith(
@@ -90,7 +90,7 @@ class EditorialCardMetrics {
   final int reasonColumns;
   final bool withImage;
   final bool showFavorite;
-  final bool showLikeKnown;
+  final bool showKnown;
   final double _width;
 
   double get _actionWidth => _width - 2 * horizontalPadding;
@@ -151,7 +151,7 @@ class EditorialCardMetrics {
     if (hasReading) _iconSize,
     _iconSize,
     _reasonButtonSizes[item.dislikeReason] ?? _iconSize,
-    if (showLikeKnown) _iconSize,
+    if (showKnown) _iconSize,
     if (_groupCollection)
       _collectionSize
     else ...[
@@ -433,7 +433,7 @@ class EditorialCard extends StatelessWidget {
     required this.like,
     required this.swipeLike,
     required this.dislike,
-    required this.likeKnown,
+    required this.known,
   });
 
   final EditorialItem item;
@@ -445,7 +445,7 @@ class EditorialCard extends StatelessWidget {
   final VoidCallback? like;
   final VoidCallback? swipeLike;
   final VoidCallback? dislike;
-  final VoidCallback? likeKnown;
+  final VoidCallback? known;
 
   @override
   Widget build(BuildContext context) {
@@ -461,8 +461,6 @@ class EditorialCard extends StatelessWidget {
     ].where((text) => text.isNotEmpty).join(' · ');
     final duration = _duration(item.duration);
     final status = _reviewStatus(item);
-    final likedOnly = item.liked && (!item.known || !metrics.showLikeKnown);
-    final likedAndKnown = item.liked && item.known;
     final dislikeReason = item.dislikeReason;
     final collectionControls = [
       _iconControl(
@@ -566,30 +564,30 @@ class EditorialCard extends StatelessWidget {
                       ),
                     _iconControl(
                       context,
-                      likedOnly ? '撤销喜欢' : '喜欢',
-                      likedOnly ? Icons.favorite : Icons.favorite_border,
+                      item.liked ? '撤销喜欢' : '喜欢',
+                      item.liked ? Icons.favorite : Icons.favorite_border,
                       like,
-                      selected: likedOnly,
+                      selected: item.liked,
                     ),
                     if (dislikeReason != null)
                       _checkedDislikeControl(context, dislikeReason)
                     else
                       _iconControl(
                         context,
-                        item.hasDislike ? '修改或撤销不喜欢' : '不喜欢',
-                        item.hasDislike
+                        item.disliked ? '修改或撤销不喜欢' : '不喜欢',
+                        item.disliked
                             ? Icons.thumb_down
                             : Icons.thumb_down_outlined,
                         dislike,
-                        selected: item.hasDislike,
+                        selected: item.disliked,
                       ),
-                    if (metrics.showLikeKnown)
+                    if (metrics.showKnown)
                       _iconControl(
                         context,
-                        likedAndKnown ? '撤销喜欢且已懂' : '喜欢且已懂',
-                        likedAndKnown ? Icons.school : Icons.school_outlined,
-                        likeKnown,
-                        selected: likedAndKnown,
+                        item.known ? '撤销已懂' : '已懂',
+                        item.known ? Icons.school : Icons.school_outlined,
+                        known,
+                        selected: item.known,
                       ),
                     if (metrics._groupCollection)
                       Row(
@@ -621,7 +619,7 @@ class EditorialCard extends StatelessWidget {
         confirmDismiss: (direction) async {
           switch (direction) {
             case DismissDirection.startToEnd:
-              if (!item.liked) swipeLike?.call();
+              swipeLike?.call();
             case DismissDirection.endToStart:
               dislike?.call();
             default:

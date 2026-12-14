@@ -65,17 +65,21 @@ change the reason or choose **撤销**. Selecting the current reason simply
 closes the panel. If a write fails, retry from the same panel. Cards already
 rated open in their readable layout. The card toolbar wraps on narrow screens. From left to
 right it offers the reading action (when available), a heart for **喜欢**,
-a thumbs-down for **不喜欢**, a graduation cap for **喜欢且已懂**, a bookmark
+a thumbs-down for **不喜欢**, a graduation cap for **已懂**, a bookmark
 for **稍后看** and a star for **收藏**. A filled icon indicates a selection.
-Tap the selected rating to clear it or tap the other positive rating to switch.
+The heart and cap toggle independently. The cap alone marks familiar material
+without adding interest. Select both to request more depth on this concept.
+Tapping either filled icon clears just that choice. Older **已经知道**
+feedback lights the cap. New dislike editors omit this duplicate option.
 Hold an icon to see its current action. Releasing after the label appears
 does nothing. Adjust **设置 → 图标长按时长** on this device in steps of 0.1 s
 from 0.2 s to 1.2 s. The default is 0.5 s. Changes save on release.
-Swiping right preserves an existing positive rating. Both **稍后看** and
+Swiping right adds a heart and preserves the cap. Both **稍后看** and
 **收藏** stay independent when you clear a rating. These controls are visible
 on cards in the feed, history and both saved lists.
 
 The app uses the current backend address and authentication session.
+Use a backend supporting the known_only action for independent toggles.
 Earlier Info Flow backends support basic feedback and manual fetching.
 Open **设置** to change or test the connection.
 
